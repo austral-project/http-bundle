@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **BREAKING** Every PHP file is in strict mode (`declare(strict_types=1)`): a scalar of the wrong type given to a method of the bundle (an `int` for a `string`, a numeric string for an `int`…) throws a `TypeError` instead of being converted
 - Sources moved to `src/` (PSR-4 `Austral\HttpBundle\` → `src/`).
 - **BREAKING** `HttpHandler` receives its services through the constructor: `EventDispatcherInterface`, `TranslatorInterface`, `RouterInterface`, `RequestStack`, the kernel environment (`string $environment`, read by `isDevEnv()`) and `?Debug`. It no longer receives the service container. The request and the session are read from the `RequestStack` when they are used (`getRequest()`, `getSession()`): a handler no longer keeps the request of a previous call.
 - **BREAKING** `HttpHandlerInterface` extends `ResetInterface`: `reset()` forgets the template parameters, the handler method and the redirection. The service of a handler is tagged `kernel.reset`.
