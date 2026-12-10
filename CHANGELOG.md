@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `compression_gzip` is read from the configuration. The compression was always enabled.
 - `HttpListener` and `HttpRequest` kept the state of the previous request in a long-running process (FrankenPHP, RoadRunner, Messenger worker): the HTTP event of an admin request could be dispatched for the next website request, with its language and its compression. They are reset at the start of each main request and by `kernel.reset`.
 - The `_austral_http_event` attribute must be a class implementing `HttpEventInterface`; another class is ignored.
+- `HttpListener`: a JSON body that is not an object (string, number, boolean, `null`, list) sent with `Content-Type: application/json` threw a `TypeError` before the firewall, on every route (HTTP 500 logged as critical, without authentication). Only a JSON object is copied in the request parameters (a numeric key becomes a string key); any other JSON value, or an invalid JSON body, leaves the request unchanged.
 
 ### Removed
 

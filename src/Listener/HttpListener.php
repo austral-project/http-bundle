@@ -69,7 +69,7 @@ class HttpListener implements ResetInterface
 
   /**
    * onRequestInitialise
-   * Resets the state of the previous request, copies a JSON body in the request parameters and, for the main
+   * Resets the state of the previous request, copies a JSON object body in the request parameters and, for the main
    * request only, creates the HTTP event of the route, dispatches austral.http.request.initialise and sets the
    * language of the request.
    *
@@ -95,11 +95,13 @@ class HttpListener implements ResetInterface
     {
       $data = json_decode($event->getRequest()->getContent(), true);
     }
-    if ($data && count($data) > 0)
+    // Only a JSON object is copied: another JSON value (string, number, boolean, null, list) or an invalid JSON body
+    // leaves the request unchanged.
+    if (\is_array($data) && !array_is_list($data))
     {
       foreach ($data as $key => $values)
       {
-        $event->getRequest()->request->set($key, $values);
+        $event->getRequest()->request->set((string) $key, $values);
       }
     }
 
