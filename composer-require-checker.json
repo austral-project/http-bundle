@@ -1,0 +1,13 @@
+{
+  "symbol-whitelist": [],
+  "php-core-extensions": [
+    "Core",
+    "hash",
+    "json",
+    "pcre",
+    "random",
+    "SPL",
+    "standard"
+  ],
+  "scan-files": []
+}

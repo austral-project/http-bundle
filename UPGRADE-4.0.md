@@ -196,3 +196,110 @@ Tag the service of the handler with `kernel.reset` (see the definition above): S
 - public function getRedirectStatus(): ?int
 + public function getRedirectStatus(): int
 ```
+
+### Content Security Policy and security headers
+
+#### `austral_csp_nonce()` returns a placeholder
+
+`austral_csp_nonce()` no longer writes the nonce of the request: it writes a placeholder, `austral-csp-` followed by 24 characters derived from `kernel.secret` (`CspNonce::placeholder()`). `SecurityHeadersListener` replaces it by the nonce of the request in the content of the main response, before the compression. A rendering kept in a cache (RenderCache of cache-bundle) keeps the placeholder, and each response gets its own nonce. The templates do not change:
+
+```twig
+<style nonce="{{ austral_csp_nonce() }}">…</style>
+<script nonce="{{ austral_csp_nonce() }}">…</script>
+```
+
+Code that compares the rendered value with the nonce changes:
+
+```diff
+- $this->assertSame($cspNonce->get(), $twig->render('…'));
++ $this->assertSame($cspNonce->placeholder(), $twig->render('…'));
+```
+
+`CspNonce::get()` still returns the nonce of the request (to write in a header or in a response that is not a main response, see the warnings below).
+
+#### `CspNonce` receives the secret
+
+```diff
+- $cspNonce = new CspNonce();
++ $cspNonce = new CspNonce($secret); // the service of the bundle receives %kernel.secret%
+```
+
+In a test, pass any non-empty string: `new CspNonce('secret')`. A container built by hand (a test kernel) needs the `kernel.secret` parameter.
+
+`HttpListener` receives a fifth optional argument, `?CspNonce $cspNonce = null`. A service of the application that extends or decorates it passes it to keep the replacement of the placeholder in the content added by the subscribers of `austral.http.response`.
+
+#### New security headers on every response
+
+From this version, every main response gets these headers when it does not already have them:
+
+| Header | Default value |
+|--------|---------------|
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=()` |
+| `Strict-Transport-Security` | `max-age=31536000` (secure requests only, without `includeSubDomains`) |
+
+A header already set by the application (controller, listener of priority above -10, web server) is never replaced. Set a header to `null` to remove it, or give another value (see the configuration below). The Content Security Policy itself is **disabled by default**: an update blocks nothing until `enabled: true` is set.
+
+#### Configuration
+
+Every key is optional. A context other than `default` takes from `default` every directive, header or flag that it does not set; a directive given in a context replaces the whole list of `default`.
+
+```yaml
+# config/packages/austral_http.yaml
+austral_http:
+    content_security_policy:
+        default:
+            enabled: true          # default: false
+            report_only: true      # Content-Security-Policy-Report-Only instead of Content-Security-Policy
+            report: true           # report-uri / report-to / Reporting-Endpoints (needs the route below)
+            directives:            # merged with the defaults of the bundle
+                default-src: ["'self'"]
+                script-src: ["'self'", "'nonce'"]    # 'nonce' becomes 'nonce-<nonce of the request>'
+                style-src: ["'self'", "'nonce'"]
+                img-src: ["'self'", "data:"]
+                frame-ancestors: ["'self'"]
+                base-uri: ["'self'"]
+                object-src: ["'none'"]
+                upgrade-insecure-requests: ~           # directive without value
+        admin:                     # set by admin-bundle for the administration
+            directives:
+                img-src: ["'self'", "data:", "blob:"]
+        website:                   # set by website-bundle for the website
+            report_only: false
+            directives:
+                frame-ancestors: false                 # removes the directive of default
+    security_headers:
+        default:
+            X-Frame-Options: SAMEORIGIN
+            Permissions-Policy: ~                    # removes a default header
+        website:
+            Strict-Transport-Security: 'max-age=31536000; includeSubDomains'
+    content_security_policy_report:
+        log_level: warning         # PSR-3 level, default: warning
+```
+
+The context of a request is `default` unless a bundle sets another one with `HttpRequest::setSecurityContext()` after `HttpListener::onRequestInitialise` (admin-bundle sets `admin`, website-bundle sets `website`).
+
+#### Route of the violation reports
+
+To receive the reports (`report: true`), import the route of the bundle:
+
+```yaml
+# config/routes/austral_http.yaml
+austral_http:
+    resource: '@AustralHttpBundle/Resources/config/routes.yaml'
+```
+
+It adds `austral_http_csp_report` (`POST /_austral/csp-report`). Without it, `report: true` adds nothing to the policy and nothing fails. Each report is logged on the Monolog channel `austral_csp` at `content_security_policy_report.log_level` (`warning` by default). log-bundle records only from `austral_log.level`, `error` by default: at `warning`, the reports are not recorded by log-bundle.
+
+#### Warnings
+
+- **`APP_SECRET` is required** by `austral_csp_nonce()`: with an empty `kernel.secret`, `placeholder()` throws a `\LogicException` (the pages that do not call it are not affected). The placeholder is derived from the secret: a secret committed in the repository makes the placeholder public, and a content written by a user could then get the nonce of the response. Changing the secret changes the placeholder: clear the cache of the renderings (RenderCache) after it.
+- **Use `austral_csp_nonce()` in a buffered main response only.** The placeholder is not replaced in a `StreamedResponse`, a `BinaryFileResponse`, an e-mail, a PDF or a console command: it would be sent as is. Use `CspNonce::get()` there if a nonce is needed.
+- **ESI fragments** are separate main requests: they get another nonce than the page that includes them, and their inline `<style>` / `<script>` are blocked by the policy of the page.
+- **HTTP cache**: a page kept in a public HTTP cache (reverse proxy, CDN) is served with the same nonce to every visitor until it expires.
+- **Firewall**: the route `/_austral/csp-report` is posted by the browser without session nor CSRF token. A firewall or an `access_control` rule on `/_austral` must let it through anonymously.
+- **Alerts**: the route is anonymous, so anyone can post reports. Leave the Monolog channel `austral_csp` out of the handlers that send alerts (mail, Slack…), e.g. `channels: ['!austral_csp']`.
+- **HSTS behind a proxy**: `Strict-Transport-Security` is sent only when the request is secure. Behind a proxy or a load balancer that ends TLS, configure `framework.trusted_proxies` (and `trusted_headers`), otherwise Symfony sees an HTTP request and the header is not sent.
+- **Personal data**: the query string and the fragment are removed from the URLs of the reports, but the path is kept and may hold personal data (an e-mail, a name, an id in the URL). The logs of the channel `austral_csp` follow the retention rules of the application (GDPR).

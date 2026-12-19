@@ -69,6 +69,60 @@ final class AustralHttpExtensionTest extends TestCase
     self::assertSame('https', $config['protocol']);
   }
 
+  public function testLoadSetsTheSecurityParametersByDefault(): void
+  {
+    $container = $this->load([]);
+    $contentSecurityPolicy = $container->getParameter('austral_http.content_security_policy');
+    $securityHeaders = $container->getParameter('austral_http.security_headers');
+    $logLevel = $container->getParameter('austral_http.content_security_policy_report.log_level');
+
+    self::assertSame([], $contentSecurityPolicy);
+    self::assertSame([], $securityHeaders);
+    self::assertSame('warning', $logLevel);
+  }
+
+  /**
+   * A "%" of a value is escaped: the configuration is already resolved and must not be read as a parameter. The
+   * flags that the application does not set come after the keys that it sets (order of the Config component).
+   */
+  public function testLoadSetsTheSecurityParametersOfTheApplication(): void
+  {
+    $container = $this->load([[
+      'content_security_policy' => ['admin' => ['enabled' => true, 'directives' => ['img-src' => ["'self'", 'https://cdn.site.test/a%20b%20c']]]],
+      'security_headers' => ['admin' => ['X-Frame-Options' => 'DENY']],
+      'content_security_policy_report' => ['log_level' => 'error'],
+    ]]);
+    $contentSecurityPolicy = $container->getParameter('austral_http.content_security_policy');
+    $securityHeaders = $container->getParameter('austral_http.security_headers');
+    $logLevel = $container->getParameter('austral_http.content_security_policy_report.log_level');
+
+    self::assertSame(
+      ['admin' => ['enabled' => true, 'directives' => ['img-src' => ["'self'", 'https://cdn.site.test/a%%20b%%20c']], 'report_only' => null, 'report' => null]],
+      $contentSecurityPolicy,
+    );
+    self::assertSame(['admin' => ['X-Frame-Options' => 'DENY']], $securityHeaders);
+    self::assertSame('error', $logLevel);
+  }
+
+  /**
+   * The security configuration has its own parameters: austral_http (read by HttpConfiguration) does not hold it,
+   * so a "%" of a value cannot break the resolution of austral_http.
+   */
+  public function testTheSecurityConfigurationIsNotInTheBundleParameter(): void
+  {
+    $config = $this->load([[
+      'content_security_policy' => ['default' => ['directives' => ['img-src' => ['https://cdn.site.test/a%20b%20c']]]],
+      'security_headers' => ['default' => ['X-Frame-Options' => 'DENY']],
+      'content_security_policy_report' => ['log_level' => 'error'],
+    ]])->getParameter('austral_http');
+
+    self::assertIsArray($config);
+    self::assertArrayNotHasKey('content_security_policy', $config);
+    self::assertArrayNotHasKey('security_headers', $config);
+    self::assertArrayNotHasKey('content_security_policy_report', $config);
+    self::assertSame('https', $config['protocol'] ?? null);
+  }
+
   /**
    * @param array<int, array<string, mixed>> $configs
    */

@@ -6,7 +6,7 @@
 [![Symfony](https://img.shields.io/badge/symfony-7.4-black)](https://symfony.com/releases/7.4)
 [![License](https://img.shields.io/github/license/austral-project/http-bundle)](LICENSE)
 
-Base of the HTTP layer of Austral: kernel listener, `HttpEvent` dispatched on each step of a request (initialise, request, controller, response, exception, finish), base classes for controllers, handlers and subscribers, current language and environment, gzip / deflate compression of the responses.
+Base of the HTTP layer of Austral: kernel listener, `HttpEvent` dispatched on each step of a request (initialise, request, controller, response, exception, finish), base classes for controllers, handlers and subscribers, current language and environment, gzip / deflate compression of the responses, Content Security Policy with a nonce, security headers and violation reports.
 
 > This bundle is part of [Austral](https://github.com/austral-project), a modular back office and CMS for Symfony.
 
@@ -51,11 +51,59 @@ austral_http:
 
 The domains (multi-site) are managed by [austral/domain-bundle](https://github.com/austral-project/domain-bundle), which http-bundle does not depend on.
 
+### Content Security Policy and security headers
+
+The policy and the security headers are configured by context: `default` applies to every request, `admin` and `website` are set by admin-bundle and website-bundle for their own requests (`HttpRequest::setSecurityContext()`), and take from `default` every value that they do not set.
+
+```yaml
+# config/packages/austral_http.yaml
+austral_http:
+    content_security_policy:
+        default:
+            enabled: true          # default: false (the policy is disabled)
+            report_only: true      # send Content-Security-Policy-Report-Only
+            report: true           # report the violations (needs the route below)
+        # admin:
+        #     directives:
+        #         img-src: ["'self'", "data:", "blob:"]
+    # security_headers:
+    #     default:
+    #         X-Frame-Options: SAMEORIGIN
+    #         Permissions-Policy: ~          # null removes a header
+    content_security_policy_report:
+        log_level: warning         # PSR-3 level of the log of a report (channel austral_csp)
+```
+
+Default directives: `default-src 'self'; script-src 'self' 'nonce'; style-src 'self' 'nonce'; img-src 'self' data:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'`. A directive given in a context replaces the whole list of the previous one, `false` removes it, and `'nonce'` is replaced by the nonce of the request.
+
+Default security headers, sent on every main response that does not already have them: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=()` and, on HTTPS only, `Strict-Transport-Security: max-age=31536000`.
+
+To receive the violation reports, import the route `austral_http_csp_report` (`POST /_austral/csp-report`):
+
+```yaml
+# config/routes/austral_http.yaml
+austral_http:
+    resource: '@AustralHttpBundle/Resources/config/routes.yaml'
+```
+
+The reports are logged on the Monolog channel `austral_csp`. See [UPGRADE-4.0](UPGRADE-4.0.md) for the full configuration and the warnings (secret, cache, firewall, proxy).
+
 ## Usage
 
 A route opts in to the Austral HTTP events with the `_austral_http_event` attribute, set to the class of the event to dispatch (an `HttpEventInterface`). The upper bundles (admin, website) subscribe to these events through `HttpEventSubscriber`.
 
 The events are dispatched for the main request only. The handler of a bundle (`HttpHandler`) is a shared service: it reads the request from the `RequestStack` and is tagged `kernel.reset`, so that nothing of a request is kept for the next one in a long-running process.
+
+### Nonce of the Content Security Policy
+
+Sign an inline `<style>` or `<script>` with `austral_csp_nonce()`:
+
+```twig
+<style nonce="{{ austral_csp_nonce() }}">…</style>
+<script nonce="{{ austral_csp_nonce() }}">…</script>
+```
+
+The function writes a placeholder derived from `APP_SECRET` (required), replaced by the nonce of the request in the content of the main response, so a rendering kept in a cache still gets the nonce of each response. Use it in a buffered main response only (not in a streamed response, an e-mail or a PDF). In PHP, `CspNonce::get()` returns the nonce of the request.
 
 ## Documentation
 

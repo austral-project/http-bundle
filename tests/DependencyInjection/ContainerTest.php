@@ -14,16 +14,21 @@ declare(strict_types=1);
 namespace Austral\HttpBundle\Tests\DependencyInjection;
 
 use Austral\HttpBundle\Configuration\HttpConfiguration;
+use Austral\HttpBundle\Controller\CspReportController;
 use Austral\HttpBundle\DependencyInjection\AustralHttpExtension;
 use Austral\HttpBundle\Listener\HttpListener;
+use Austral\HttpBundle\Listener\SecurityHeadersListener;
 use Austral\HttpBundle\Services\CspNonce;
 use Austral\HttpBundle\Services\HttpRequest;
+use Austral\HttpBundle\Services\SecurityHeaders;
 use Austral\HttpBundle\Twig\CspExtension;
 use Austral\ToolsBundle\Services\Debug;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
+use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 
 /**
@@ -43,6 +48,11 @@ final class ContainerTest extends TestCase
   ];
 
   /**
+   * kernel.secret of the test container, from which the placeholder of the CSP nonce is derived.
+   */
+  private const string SECRET = 'test-secret';
+
+  /**
    * @return iterable<string, array{string, class-string}>
    */
   public static function serviceIds(): iterable
@@ -52,6 +62,9 @@ final class ContainerTest extends TestCase
     yield HttpConfiguration::class => [HttpConfiguration::class, HttpConfiguration::class];
     yield CspNonce::class => [CspNonce::class, CspNonce::class];
     yield CspExtension::class => [CspExtension::class, CspExtension::class];
+    yield SecurityHeaders::class => [SecurityHeaders::class, SecurityHeaders::class];
+    yield SecurityHeadersListener::class => [SecurityHeadersListener::class, SecurityHeadersListener::class];
+    yield CspReportController::class => [CspReportController::class, CspReportController::class];
     yield 'austral.http.request' => ['austral.http.request', HttpRequest::class];
     yield 'austral.http.config' => ['austral.http.config', HttpConfiguration::class];
     yield 'austral.http.csp_nonce' => ['austral.http.csp_nonce', CspNonce::class];
@@ -80,7 +93,16 @@ final class ContainerTest extends TestCase
     }
     sort($ids);
 
-    self::assertSame([HttpConfiguration::class, HttpListener::class, CspNonce::class, HttpRequest::class, CspExtension::class], $ids);
+    self::assertSame([
+      HttpConfiguration::class,
+      CspReportController::class,
+      HttpListener::class,
+      SecurityHeadersListener::class,
+      CspNonce::class,
+      HttpRequest::class,
+      SecurityHeaders::class,
+      CspExtension::class,
+    ], $ids);
   }
 
   public function testOnlyTheAustralAliasesArePublic(): void
@@ -158,22 +180,110 @@ final class ContainerTest extends TestCase
   }
 
   /**
-   * The services that the bundle needs from the application (event dispatcher, tools-bundle)
-   * are added as minimal definitions.
+   * The security headers listener runs on the main response before the profiler (-100), the web debug toolbar (-128)
+   * and the compression of HttpListener (-2048).
    */
-  private static function loadExtension(): ContainerBuilder
+  public function testTheSecurityHeadersListenerRunsBeforeTheProfilerAndTheCompression(): void
+  {
+    $tags = self::loadExtension()->getDefinition(SecurityHeadersListener::class)->getTag('kernel.event_listener');
+
+    self::assertSame([['event' => 'kernel.response', 'method' => 'onResponse', 'priority' => -10]], $tags);
+  }
+
+  public function testTheReportControllerIsAControllerWithItsOwnLogChannel(): void
+  {
+    $definition = self::loadExtension()->getDefinition(CspReportController::class);
+
+    self::assertSame([[]], $definition->getTag('controller.service_arguments'));
+    self::assertSame([['channel' => 'austral_csp']], $definition->getTag('monolog.logger'));
+  }
+
+  /**
+   * The router and the logger are optional (@? in YAML: IGNORE_ON_INVALID_REFERENCE, null given to the constructor):
+   * without them, the reports add nothing and are not logged.
+   */
+  public function testTheRouterAndTheLoggerAreOptional(): void
+  {
+    $container = self::loadExtension();
+    $router = $container->getDefinition(SecurityHeaders::class)->getArgument('$urlGenerator');
+    $logger = $container->getDefinition(CspReportController::class)->getArgument('$logger');
+
+    self::assertInstanceOf(Reference::class, $router);
+    self::assertSame('router', (string) $router);
+    self::assertSame(ContainerInterface::IGNORE_ON_INVALID_REFERENCE, $router->getInvalidBehavior());
+    self::assertInstanceOf(Reference::class, $logger);
+    self::assertSame('logger', (string) $logger);
+    self::assertSame(ContainerInterface::IGNORE_ON_INVALID_REFERENCE, $logger->getInvalidBehavior());
+  }
+
+  /**
+   * HttpListener replaces the placeholder in the content added by the subscribers of austral.http.response, with the
+   * same CspNonce (shared service, one nonce per request) as SecurityHeadersListener.
+   */
+  public function testTheHttpListenerReceivesTheCspNonce(): void
+  {
+    $container = self::loadExtension();
+    $cspNonce = $container->getDefinition(HttpListener::class)->getArgument('$cspNonce');
+    $securityCspNonce = $container->getDefinition(SecurityHeadersListener::class)->getArgument('$cspNonce');
+
+    self::assertInstanceOf(Reference::class, $cspNonce);
+    self::assertSame(CspNonce::class, (string) $cspNonce);
+    self::assertInstanceOf(Reference::class, $securityCspNonce);
+    self::assertSame(CspNonce::class, (string) $securityCspNonce);
+    self::assertTrue($container->getDefinition(CspNonce::class)->isShared());
+  }
+
+  public function testTheCspNonceReceivesTheSecretOfTheKernel(): void
+  {
+    $cspNonce = $this->compiledContainer(publicServices: true)->get(CspNonce::class);
+    $expected = new CspNonce(self::SECRET)->placeholder();
+
+    self::assertInstanceOf(CspNonce::class, $cspNonce);
+    self::assertSame($expected, $cspNonce->placeholder());
+  }
+
+  /**
+   * The configuration reaches SecurityHeaders unchanged: a "%" of a value is not read as a parameter.
+   */
+  public function testSecurityHeadersReceivesTheConfiguration(): void
+  {
+    $container = $this->compiledContainer(publicServices: true, configs: [[
+      'content_security_policy' => ['default' => ['enabled' => true, 'directives' => ['img-src' => ["'self'", 'https://cdn.site.test/a%20b%20c']]]],
+      'security_headers' => ['admin' => ['X-Frame-Options' => 'DENY']],
+    ]]);
+    $securityHeaders = $container->get(SecurityHeaders::class);
+
+    self::assertInstanceOf(SecurityHeaders::class, $securityHeaders);
+    $policy = $securityHeaders->getPolicy('default');
+    $headers = $securityHeaders->getSecurityHeaders('admin', false);
+    self::assertTrue($policy['enabled']);
+    self::assertSame(["'self'", 'https://cdn.site.test/a%20b%20c'], $policy['directives']['img-src'] ?? null);
+    self::assertSame('DENY', $headers['X-Frame-Options'] ?? null);
+  }
+
+  /**
+   * The services that the bundle needs from the application (event dispatcher, tools-bundle, kernel.secret)
+   * are added as minimal definitions.
+   *
+   * @param array<int, array<string, mixed>> $configs
+   */
+  private static function loadExtension(array $configs = []): ContainerBuilder
   {
     $container = new ContainerBuilder();
+    $container->setParameter('kernel.secret', self::SECRET);
     $container->setDefinition('event_dispatcher', new Definition(EventDispatcher::class));
     $container->setDefinition('austral.tools.debug', new Definition(Debug::class));
-    new AustralHttpExtension()->load([], $container);
+    new AustralHttpExtension()->load($configs, $container);
 
     return $container;
   }
 
-  private function compiledContainer(bool $publicServices): ContainerBuilder
+  /**
+   * @param array<int, array<string, mixed>> $configs
+   */
+  private function compiledContainer(bool $publicServices, array $configs = []): ContainerBuilder
   {
-    $container = self::loadExtension();
+    $container = self::loadExtension($configs);
     if ($publicServices)
     {
       foreach ($container->getDefinitions() as $id => $definition)

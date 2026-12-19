@@ -1,0 +1,12 @@
+# Route of the violation reports of the Content Security Policy (POST, sent by the browser), imported by the
+# application:
+#
+#   # config/routes/austral_http.yaml
+#   austral_http:
+#     resource: '@AustralHttpBundle/Resources/config/routes.yaml'
+#
+# Without this route, austral_http.content_security_policy.<context>.report adds nothing to the policy.
+austral_http_csp_report:
+  path:         /_austral/csp-report
+  controller:   Austral\HttpBundle\Controller\CspReportController::report
+  methods:      [ POST ]

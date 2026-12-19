@@ -16,6 +16,7 @@ namespace Austral\HttpBundle\Listener;
 use Austral\HttpBundle\Configuration\HttpConfiguration;
 use Austral\HttpBundle\Controller\Interfaces\HttpControllerInterface;
 use Austral\HttpBundle\Event\Interfaces\HttpEventInterface;
+use Austral\HttpBundle\Services\CspNonce;
 use Austral\HttpBundle\Services\HttpRequest;
 use Austral\ToolsBundle\Services\Debug;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -56,6 +57,8 @@ class HttpListener implements ResetInterface
    * @param HttpConfiguration        $configuration
    * @param HttpRequest<T>           $httpRequest
    * @param Debug                    $debug
+   * @param CspNonce|null            $cspNonce        Replaces the placeholder of the nonce in the content added by the
+   *                                                  subscribers of austral.http.response
    *
    * @return void
    */
@@ -63,7 +66,8 @@ class HttpListener implements ResetInterface
     protected EventDispatcherInterface $eventDispatcher,
     protected HttpConfiguration $configuration,
     protected HttpRequest $httpRequest,
-    protected Debug $debug
+    protected Debug $debug,
+    protected ?CspNonce $cspNonce = null,
   ) {
   }
 
@@ -205,6 +209,9 @@ class HttpListener implements ResetInterface
 
   /**
    * onResponse
+   * Dispatches austral.http.response for the main request, replaces the placeholder of the CSP nonce in the content
+   * added by its subscribers (SecurityHeadersListener, priority -10, has already replaced the rest with the same
+   * nonce), then compresses the content when it is enabled.
    *
    * @param ResponseEvent $responseEvent
    *
@@ -224,6 +231,7 @@ class HttpListener implements ResetInterface
         && !$response instanceof BinaryFileResponse
         && !$response instanceof StreamedResponse
       ) {
+        $this->cspNonce?->replacePlaceholders($response);
         $content = $response->getContent();
         if ($this->httpRequest->getIsCompressionGzipEnabled() && $content)
         {

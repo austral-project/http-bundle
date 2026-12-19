@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Austral\HttpBundle\DependencyInjection;
 
+use Psr\Log\LogLevel;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\Extension;
@@ -39,6 +40,16 @@ class AustralHttpExtension extends Extension
 
     $defaultConfig = $configuration->getConfigDefault();
     $config = array_replace_recursive($defaultConfig, $config);
+
+    // Read by SecurityHeaders and CspReportController only, through their own parameters, and left out of
+    // austral_http. A "%" of a value (an encoded URL in a directive…) is escaped: the configuration is already
+    // resolved and must not be resolved a second time.
+    $parameterBag = $container->getParameterBag();
+    $container->setParameter('austral_http.content_security_policy', $parameterBag->escapeValue($config['content_security_policy'] ?? []));
+    $container->setParameter('austral_http.security_headers', $parameterBag->escapeValue($config['security_headers'] ?? []));
+    $container->setParameter('austral_http.content_security_policy_report.log_level', $config['content_security_policy_report']['log_level'] ?? LogLevel::WARNING);
+    unset($config['content_security_policy'], $config['security_headers'], $config['content_security_policy_report']);
+
     $container->setParameter('austral_http', $config);
 
     $loader = new YamlFileLoader($container, new FileLocator(__DIR__.'/../Resources/config'));

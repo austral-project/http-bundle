@@ -7,6 +7,7 @@ services:
       $configuration:     "@austral.http.config"
       $httpRequest:       "@austral.http.request"
       $debug:             "@austral.tools.debug"
+      $cspNonce:          '@Austral\HttpBundle\Services\CspNonce'
     tags:
       - { name: kernel.event_listener, event: kernel.request, method: onRequestInitialise, priority: 30 }
       - { name: kernel.event_listener, event: kernel.request, method: onRequest }
@@ -28,6 +29,8 @@ services:
 
 ##### Content Security Policy
   Austral\HttpBundle\Services\CspNonce:
+    arguments:
+      $secret:            "%kernel.secret%"
     tags:
       - { name: kernel.reset, method: reset }
 
@@ -40,6 +43,31 @@ services:
       $cspNonce:          '@Austral\HttpBundle\Services\CspNonce'
     tags:
       - { name: twig.extension }
+
+  Austral\HttpBundle\Services\SecurityHeaders:
+    arguments:
+      $cspNonce:              '@Austral\HttpBundle\Services\CspNonce'
+      $contentSecurityPolicy: "%austral_http.content_security_policy%"
+      $securityHeaders:       "%austral_http.security_headers%"
+      $urlGenerator:          "@?router"
+
+  # Priority -10: after the listeners of the application (0), before the profiler (-100), the web debug toolbar
+  # (-128) and the compression of HttpListener (-2048).
+  Austral\HttpBundle\Listener\SecurityHeadersListener:
+    arguments:
+      $securityHeaders:   '@Austral\HttpBundle\Services\SecurityHeaders'
+      $cspNonce:          '@Austral\HttpBundle\Services\CspNonce'
+      $httpRequest:       "@austral.http.request"
+    tags:
+      - { name: kernel.event_listener, event: kernel.response, method: onResponse, priority: -10 }
+
+  Austral\HttpBundle\Controller\CspReportController:
+    arguments:
+      $logger:            "@?logger"
+      $logLevel:          "%austral_http.content_security_policy_report.log_level%"
+    tags:
+      - { name: controller.service_arguments }
+      - { name: monolog.logger, channel: austral_csp }
 
 ##### Configuration
   Austral\HttpBundle\Configuration\HttpConfiguration:

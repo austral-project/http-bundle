@@ -74,6 +74,36 @@ final class HttpRequestTest extends TestCase
     self::assertFalse($httpRequest->getIsCompressionGzipEnabled());
   }
 
+  public function testTheSecurityContextIsDefaultUntilABundleSetsOne(): void
+  {
+    $httpRequest = $this->createHttpRequest([]);
+    $context = $httpRequest->getSecurityContext();
+
+    self::assertSame('default', $context);
+  }
+
+  public function testTheSecurityContextSetIsKept(): void
+  {
+    $httpRequest = $this->createHttpRequest([]);
+
+    $returned = $httpRequest->setSecurityContext('admin');
+    $context = $httpRequest->getSecurityContext();
+
+    self::assertSame($httpRequest, $returned);
+    self::assertSame('admin', $context);
+  }
+
+  public function testResetGivesBackTheDefaultSecurityContext(): void
+  {
+    $httpRequest = $this->createHttpRequest([]);
+    $httpRequest->setSecurityContext('website');
+
+    $httpRequest->reset();
+    $context = $httpRequest->getSecurityContext();
+
+    self::assertSame(HttpRequest::DEFAULT_SECURITY_CONTEXT, $context);
+  }
+
   /**
    * @param array<string, mixed> $config
    *

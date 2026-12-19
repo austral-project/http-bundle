@@ -17,6 +17,7 @@ use Austral\HttpBundle\Configuration\HttpConfiguration;
 use Austral\HttpBundle\DependencyInjection\Configuration;
 use Austral\HttpBundle\Event\Interfaces\HttpEventInterface;
 use Austral\HttpBundle\Listener\HttpListener;
+use Austral\HttpBundle\Services\CspNonce;
 use Austral\HttpBundle\Services\HttpRequest;
 use Austral\HttpBundle\Tests\Fixtures\TestHttpEvent;
 use Austral\ToolsBundle\Services\Debug;
@@ -244,11 +245,78 @@ final class HttpListenerTest extends TestCase
   }
 
   /**
+   * The placeholder of the CSP nonce added by a subscriber of austral.http.response (after SecurityHeadersListener)
+   * is replaced by the nonce of the request before the content is compressed.
+   */
+  public function testThePlaceholderAddedByAResponseSubscriberIsReplacedBeforeTheCompression(): void
+  {
+    $cspNonce = new CspNonce('test-secret');
+    $placeholder = $cspNonce->placeholder();
+    $listener = $this->createListener(['compression_gzip' => ['default' => true]], $cspNonce);
+    $request = $this->createAustralRequest('gzip');
+    $listener->onRequestInitialise($this->createRequestEvent($request));
+    $response = new Response('<p>Austral</p>');
+    $this->dispatcher->addListener(HttpEventInterface::EVENT_AUSTRAL_HTTP_RESPONSE, static function () use ($response, $placeholder): void {
+      $response->setContent($response->getContent().'<script nonce="'.$placeholder.'"></script>');
+    });
+
+    $listener->onResponse($this->createResponseEvent($request, $response));
+    $nonce = $cspNonce->get();
+
+    self::assertSame('gzip', $response->headers->get('Content-encoding'));
+    self::assertSame('<p>Austral</p><script nonce="'.$nonce.'"></script>', gzdecode((string) $response->getContent()));
+  }
+
+  public function testThePlaceholderIsReplacedWithoutCompression(): void
+  {
+    $cspNonce = new CspNonce('test-secret');
+    $placeholder = $cspNonce->placeholder();
+    $listener = $this->createListener(['compression_gzip' => ['default' => false]], $cspNonce);
+    $request = $this->createAustralRequest('gzip');
+    $listener->onRequestInitialise($this->createRequestEvent($request));
+    $response = new Response('<script nonce="'.$placeholder.'"></script>');
+
+    $listener->onResponse($this->createResponseEvent($request, $response));
+    $nonce = $cspNonce->get();
+
+    self::assertSame('<script nonce="'.$nonce.'"></script>', $response->getContent());
+  }
+
+  /**
+   * HttpListener without CspNonce (created by an application or a test): the response is compressed as before.
+   */
+  public function testWithoutCspNonceTheResponseIsStillCompressed(): void
+  {
+    $placeholder = new CspNonce('test-secret')->placeholder();
+    $listener = $this->createListener(['compression_gzip' => ['default' => true]]);
+    $request = $this->createAustralRequest('gzip');
+    $listener->onRequestInitialise($this->createRequestEvent($request));
+    $response = new Response('<script nonce="'.$placeholder.'"></script>');
+
+    $listener->onResponse($this->createResponseEvent($request, $response));
+
+    self::assertSame('gzip', $response->headers->get('Content-encoding'));
+    self::assertSame('<script nonce="'.$placeholder.'"></script>', gzdecode((string) $response->getContent()));
+  }
+
+  public function testWithoutSecretTheResponseIsStillCompressed(): void
+  {
+    $listener = $this->createListener(['compression_gzip' => ['default' => true]], new CspNonce(''));
+    $request = $this->createAustralRequest('gzip');
+    $listener->onRequestInitialise($this->createRequestEvent($request));
+    $response = new Response('<p>Austral</p>');
+
+    $listener->onResponse($this->createResponseEvent($request, $response));
+
+    self::assertSame('<p>Austral</p>', gzdecode((string) $response->getContent()));
+  }
+
+  /**
    * @param array<string, mixed> $config
    *
    * @return HttpListener<object>
    */
-  private function createListener(array $config = []): HttpListener
+  private function createListener(array $config = [], ?CspNonce $cspNonce = null): HttpListener
   {
     $configuration = new HttpConfiguration(array_replace_recursive(new Configuration()->getConfigDefault(), $config));
     $this->httpRequest = new HttpRequest($configuration);
@@ -257,7 +325,8 @@ final class HttpListenerTest extends TestCase
       $this->dispatcher,
       $configuration,
       $this->httpRequest,
-      $this->createMock(Debug::class)
+      $this->createMock(Debug::class),
+      $cspNonce,
     );
   }
 

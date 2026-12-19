@@ -20,8 +20,8 @@ use Symfony\Contracts\Service\ResetInterface;
 /**
  * Austral Request.
  *
- * State of the current main request (request, language, compression), set by the HttpListener and reset at the
- * start of each main request and by kernel.reset.
+ * State of the current main request (request, language, compression, security context), set by the HttpListener and
+ * reset at the start of each main request and by kernel.reset.
  *
  * @template T of object
  *
@@ -29,6 +29,11 @@ use Symfony\Contracts\Service\ResetInterface;
  */
 class HttpRequest implements ResetInterface
 {
+  /**
+   * Security context of a request when no bundle sets one.
+   */
+  public const string DEFAULT_SECURITY_CONTEXT = 'default';
+
   /**
    * @var HttpConfiguration
    */
@@ -53,6 +58,11 @@ class HttpRequest implements ResetInterface
    * @var bool
    */
   protected bool $compressionGzipEnabled = false;
+
+  /**
+   * @var string Context of the Content Security Policy and of the security headers (default, admin, website…)
+   */
+  protected string $securityContext = self::DEFAULT_SECURITY_CONTEXT;
 
   /**
    * __construct
@@ -159,6 +169,35 @@ class HttpRequest implements ResetInterface
   }
 
   /**
+   * getSecurityContext
+   * Context of the Content Security Policy and of the security headers of the main request: a key of
+   * austral_http.content_security_policy and austral_http.security_headers (default when no bundle sets one).
+   *
+   * @return string
+   */
+  public function getSecurityContext(): string
+  {
+    return $this->securityContext;
+  }
+
+  /**
+   * setSecurityContext
+   * Sets the context of the Content Security Policy and of the security headers of the main request (admin-bundle
+   * sets admin, website-bundle sets website). It must be set after HttpListener::onRequestInitialise (kernel.request,
+   * priority 30), which resets the request.
+   *
+   * @param string $securityContext
+   *
+   * @return $this
+   */
+  public function setSecurityContext(string $securityContext): HttpRequest
+  {
+    $this->securityContext = $securityContext;
+
+    return $this;
+  }
+
+  /**
    * {@inheritDoc}
    */
   public function reset(): void
@@ -166,5 +205,6 @@ class HttpRequest implements ResetInterface
     $this->language = null;
     $this->request = null;
     $this->compressionGzipEnabled = false;
+    $this->securityContext = self::DEFAULT_SECURITY_CONTEXT;
   }
 }
