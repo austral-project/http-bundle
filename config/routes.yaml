@@ -3,7 +3,7 @@
 #
 #   # config/routes/austral_http.yaml
 #   austral_http:
-#     resource: '@AustralHttpBundle/Resources/config/routes.yaml'
+#     resource: '@AustralHttpBundle/config/routes.yaml'
 #
 # Without this route, austral_http.content_security_policy.<context>.report adds nothing to the policy.
 austral_http_csp_report:

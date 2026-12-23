@@ -52,7 +52,7 @@ class AustralHttpExtension extends Extension
 
     $container->setParameter('austral_http', $config);
 
-    $loader = new YamlFileLoader($container, new FileLocator(__DIR__.'/../Resources/config'));
+    $loader = new YamlFileLoader($container, new FileLocator(\dirname(__DIR__, 2).'/config'));
     $loader->load('parameters.yaml');
     $loader->load('services.yaml');
   }

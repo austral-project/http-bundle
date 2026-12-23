@@ -27,7 +27,7 @@ final class CspReportRouteTest extends TestCase
 {
   public function testTheRouteOfTheReports(): void
   {
-    $loader = new YamlFileLoader(new FileLocator(\dirname(__DIR__, 2).'/src/Resources/config'));
+    $loader = new YamlFileLoader(new FileLocator(\dirname(__DIR__, 2).'/config'));
     $route = $loader->load('routes.yaml')->get(SecurityHeaders::REPORT_ROUTE);
 
     self::assertNotNull($route);

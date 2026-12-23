@@ -22,7 +22,7 @@ use Symfony\Component\HttpFoundation\Response;
  * Austral CSP Report Controller.
  *
  * Receives the violation reports of the Content Security Policy (route austral_http_csp_report,
- * POST /_austral/csp-report, src/Resources/config/routes.yaml) posted by the browser:
+ * POST /_austral/csp-report, config/routes.yaml) posted by the browser:
  *  - application/csp-report: {"csp-report": {...}} (report-uri directive);
  *  - application/reports+json: a list of reports of the Reporting API, only the "csp-violation" ones are read
  *    (report-to directive).

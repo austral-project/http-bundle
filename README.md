@@ -83,7 +83,7 @@ To receive the violation reports, import the route `austral_http_csp_report` (`P
 ```yaml
 # config/routes/austral_http.yaml
 austral_http:
-    resource: '@AustralHttpBundle/Resources/config/routes.yaml'
+    resource: '@AustralHttpBundle/config/routes.yaml'
 ```
 
 The reports are logged on the Monolog channel `austral_csp`. See [UPGRADE-4.0](UPGRADE-4.0.md) for the full configuration and the warnings (secret, cache, firewall, proxy).

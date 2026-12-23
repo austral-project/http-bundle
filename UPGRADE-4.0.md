@@ -288,7 +288,7 @@ To receive the reports (`report: true`), import the route of the bundle:
 ```yaml
 # config/routes/austral_http.yaml
 austral_http:
-    resource: '@AustralHttpBundle/Resources/config/routes.yaml'
+    resource: '@AustralHttpBundle/config/routes.yaml'
 ```
 
 It adds `austral_http_csp_report` (`POST /_austral/csp-report`). Without it, `report: true` adds nothing to the policy and nothing fails. Each report is logged on the Monolog channel `austral_csp` at `content_security_policy_report.log_level` (`warning` by default). log-bundle records only from `austral_log.level`, `error` by default: at `warning`, the reports are not recorded by log-bundle.
