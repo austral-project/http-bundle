@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **BREAKING** Without `austral_http.default_language` (or with a null or empty value), the language is the default locale of Symfony (`framework.default_locale`) instead of `en`.
+- **BREAKING** `austral_http.compression_gzip.<context>` applies to the security context of the request (`website`, `admin`, or a context of the application): `compression_gzip.website` had no effect. A context without key takes `default`.
 - **BREAKING** Every PHP file is in strict mode (`declare(strict_types=1)`): a scalar of the wrong type given to a method of the bundle (an `int` for a `string`, a numeric string for an `int`…) throws a `TypeError` instead of being converted
 - Sources moved to `src/` (PSR-4 `Austral\HttpBundle\` → `src/`).
 - **BREAKING** `HttpHandler` receives its services through the constructor: `EventDispatcherInterface`, `TranslatorInterface`, `RouterInterface`, `RequestStack`, the kernel environment (`string $environment`, read by `isDevEnv()`) and `?Debug`. It no longer receives the service container. The request and the session are read from the `RequestStack` when they are used (`getRequest()`, `getSession()`): a handler no longer keeps the request of a previous call.
@@ -44,6 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Compression: the response has `Vary: Accept-Encoding` (a shared cache could give a compressed page to a client that does not accept it), a response that already has a `Content-Encoding` is not compressed again, and its `Content-Length` is corrected.
 - `compression_gzip` is read from the configuration. The compression was always enabled.
 - `HttpListener` and `HttpRequest` kept the state of the previous request in a long-running process (FrankenPHP, RoadRunner, Messenger worker): the HTTP event of an admin request could be dispatched for the next website request, with its language and its compression. They are reset at the start of each main request and by `kernel.reset`.
 - The `_austral_http_event` attribute must be a class implementing `HttpEventInterface`; another class is ignored.
@@ -51,6 +54,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Removed
 
+- **BREAKING** The key `austral_http.protocol`, without effect.
+- `config/squelette/austral_http.yaml`: the [Austral recipe](https://github.com/austral-project/recipes) creates the configuration.
 - **BREAKING** The domain management moved to the new **austral/domain-bundle**, without alias in http-bundle:
   - the `Domain` entity, `DomainInterface`, `FilterByDomainTrait` and the `App\Entity\Austral\HttpBundle\Domain` skeleton;
   - the `DomainFilter` annotation (now the `Austral\DomainBundle\Attribute\DomainFilter` attribute) and `DomainFilterMapping`;

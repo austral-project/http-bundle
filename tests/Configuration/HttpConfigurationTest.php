@@ -23,7 +23,7 @@ final class HttpConfigurationTest extends TestCase
   {
     $configuration = new HttpConfiguration(new Configuration()->getConfigDefault());
 
-    self::assertSame('https', $configuration->get('protocol'));
+    self::assertSame('%kernel.default_locale%', $configuration->get('default_language'));
     self::assertSame('prod', $configuration->get('env.current'));
     self::assertSame(['prod'], $configuration->get('env.list'));
     self::assertTrue($configuration->get('compression_gzip.default'));

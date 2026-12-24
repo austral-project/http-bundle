@@ -23,6 +23,8 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\ParameterBag;
 use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Event\ControllerEvent;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
@@ -74,8 +76,8 @@ class HttpListener implements ResetInterface
   /**
    * onRequestInitialise
    * Resets the state of the previous request, copies a JSON object body in the request parameters and, for the main
-   * request only, creates the HTTP event of the route, dispatches austral.http.request.initialise and sets the
-   * language of the request.
+   * request only, creates the HTTP event of the route, dispatches austral.http.request.initialise, reads the
+   * compression of the security context set by its subscribers and sets the language of the request.
    *
    * @param RequestEvent $event
    *
@@ -117,7 +119,8 @@ class HttpListener implements ResetInterface
     }
 
     $this->httpRequest->setRequest($event->getRequest());
-    $this->httpRequest->setCompressionGzipEnabled((bool) $this->configuration->get('compression_gzip.default', true));
+    $compressionByDefault = (bool) $this->configuration->get('compression_gzip.default', true);
+    $this->httpRequest->setCompressionGzipEnabled($compressionByDefault);
 
     $httpEventName = $requestAttributes->get('_austral_http_event');
     if (is_string($httpEventName) && is_a($httpEventName, HttpEventInterface::class, true))
@@ -128,6 +131,13 @@ class HttpListener implements ResetInterface
       $this->httpEvent->setKernelEvent($event);
       $this->httpEvent->setHttpRequest($this->httpRequest);
       $this->eventDispatcher->dispatch($this->httpEvent, HttpEventInterface::EVENT_AUSTRAL_HTTP_REQUEST_INITIALISE);
+
+      // compression of the security context, unless a subscriber has changed it
+      $compressionOfContext = $this->configuration->get("compression_gzip.{$this->httpRequest->getSecurityContext()}");
+      if (null !== $compressionOfContext && $compressionByDefault === $this->httpRequest->getIsCompressionGzipEnabled())
+      {
+        $this->httpRequest->setCompressionGzipEnabled((bool) $compressionOfContext);
+      }
     }
 
     if ($_locale = $requestAttributes->get('_locale'))
@@ -211,7 +221,7 @@ class HttpListener implements ResetInterface
    * onResponse
    * Dispatches austral.http.response for the main request, replaces the placeholder of the CSP nonce in the content
    * added by its subscribers (SecurityHeadersListener, priority -10, has already replaced the rest with the same
-   * nonce), then compresses the content when it is enabled.
+   * nonce), then compresses the content when it is enabled and the response has no Content-Encoding yet.
    *
    * @param ResponseEvent $responseEvent
    *
@@ -232,26 +242,55 @@ class HttpListener implements ResetInterface
         && !$response instanceof StreamedResponse
       ) {
         $this->cspNonce?->replacePlaceholders($response);
-        $content = $response->getContent();
-        if ($this->httpRequest->getIsCompressionGzipEnabled() && $content)
+        if ($this->httpRequest->getIsCompressionGzipEnabled() && !$response->headers->has('Content-Encoding'))
         {
-          $encodings = $responseEvent->getRequest()->getEncodings();
-          if (in_array('gzip', $encodings) && function_exists('gzencode'))
-          {
-            $content = gzencode($content) ?: '';
-            $response->setContent($content);
-            $response->headers->set('Content-encoding', 'gzip');
-          }
-          elseif (in_array('deflate', $encodings) && function_exists('gzdeflate'))
-          {
-            $content = gzdeflate($content) ?: '';
-            $response->setContent($content);
-            $response->headers->set('Content-encoding', 'deflate');
-          }
+          $this->compress($responseEvent->getRequest(), $response);
         }
       }
     }
     $this->debug->stopWatchStop('response');
+  }
+
+  /**
+   * compress
+   * Compresses the content for a client that accepts it. The response varies with Accept-Encoding for every client: a
+   * shared cache must not give a compressed content to a client that does not accept it.
+   *
+   * @param Request  $request
+   * @param Response $response
+   *
+   * @return void
+   */
+  protected function compress(Request $request, Response $response): void
+  {
+    $vary = $response->getVary();
+    if (!\in_array('accept-encoding', array_map('strtolower', $vary), true))
+    {
+      $response->setVary(implode(', ', [...$vary, 'Accept-Encoding']));
+    }
+
+    $content = $response->getContent();
+    if (!$content)
+    {
+      return;
+    }
+    $encodings = $request->getEncodings();
+    if (in_array('gzip', $encodings) && function_exists('gzencode'))
+    {
+      $content = gzencode($content) ?: '';
+      $response->setContent($content);
+      $response->headers->set('Content-encoding', 'gzip');
+    }
+    elseif (in_array('deflate', $encodings) && function_exists('gzdeflate'))
+    {
+      $content = gzdeflate($content) ?: '';
+      $response->setContent($content);
+      $response->headers->set('Content-encoding', 'deflate');
+    }
+    if ($response->headers->has('Content-Encoding') && $response->headers->has('Content-Length'))
+    {
+      $response->headers->set('Content-Length', (string) \strlen($content));
+    }
   }
 
   /**

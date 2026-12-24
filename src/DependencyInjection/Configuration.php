@@ -36,14 +36,19 @@ class Configuration implements ConfigurationInterface
     $rootNode = $treeBuilder->getRootNode();
     $children = $rootNode->children();
 
-    $children->scalarNode('protocol')->end();
-    $children->scalarNode('default_language')->end();
+    $children->scalarNode('default_language')
+      ->info('Language without _locale; the default locale of Symfony (framework.default_locale) when it is not set.')
+    ->end();
     $children->arrayNode('languages')->scalarPrototype()->end();
 
     $envChildren = $children->arrayNode('env')->children();
     $envChildren->scalarNode('current')->end();
     $envChildren->arrayNode('list')->scalarPrototype()->end();
-    $children->arrayNode('compression_gzip')->scalarPrototype()->end();
+    $children->arrayNode('compression_gzip')
+      ->info('Compression of the responses by security context (default, admin, website…): default applies to a context that is not set.')
+      ->normalizeKeys(false)
+      ->scalarPrototype()->end()
+    ->end();
 
     $this->addSecurityNodes($children);
 
@@ -219,8 +224,7 @@ class Configuration implements ConfigurationInterface
   public function getConfigDefault(): array
   {
     return [
-      'protocol' => 'https',
-      'default_language' => 'en',
+      'default_language' => '%kernel.default_locale%',
       'languages' => [],
       'env' => [
         'current' => 'prod',

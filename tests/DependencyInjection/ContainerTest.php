@@ -52,6 +52,8 @@ final class ContainerTest extends TestCase
    */
   private const string SECRET = 'test-secret';
 
+  private const string DEFAULT_LOCALE = 'fr';
+
   /**
    * @return iterable<string, array{string, class-string}>
    */
@@ -147,7 +149,39 @@ final class ContainerTest extends TestCase
     $configuration = $this->compiledContainer(publicServices: true)->get(HttpConfiguration::class);
 
     self::assertInstanceOf(HttpConfiguration::class, $configuration);
-    self::assertSame('https', $configuration->get('protocol'));
+    self::assertSame('prod', $configuration->get('env.current'));
+  }
+
+  /**
+   * @return iterable<string, array{array<string, mixed>, string}>
+   */
+  public static function languages(): iterable
+  {
+    yield 'not set' => [[], self::DEFAULT_LOCALE];
+    yield 'null' => [['default_language' => null], self::DEFAULT_LOCALE];
+    yield 'empty' => [['default_language' => ''], self::DEFAULT_LOCALE];
+    yield 'set' => [['default_language' => 'de'], 'de'];
+  }
+
+  /**
+   * The language of the application (framework.default_locale), unless austral_http has its own.
+   *
+   * @param array<string, mixed> $config
+   * @param string               $language
+   *
+   * @return void
+   */
+  #[DataProvider('languages')]
+  public function testTheDefaultLanguage(array $config, string $language): void
+  {
+    $container = $this->compiledContainer(publicServices: true, configs: [$config]);
+    $configuration = $container->get(HttpConfiguration::class);
+    $httpRequest = $container->get(HttpRequest::class);
+
+    self::assertInstanceOf(HttpConfiguration::class, $configuration);
+    self::assertSame($language, $configuration->get('default_language'));
+    self::assertInstanceOf(HttpRequest::class, $httpRequest);
+    self::assertSame($language, $httpRequest->getLanguage());
   }
 
   public function testTheListenerIsTaggedForEachKernelEvent(): void
@@ -262,8 +296,8 @@ final class ContainerTest extends TestCase
   }
 
   /**
-   * The services that the bundle needs from the application (event dispatcher, tools-bundle, kernel.secret)
-   * are added as minimal definitions.
+   * The services that the bundle needs from the application (event dispatcher, tools-bundle, kernel.secret,
+   * kernel.default_locale) are added as minimal definitions.
    *
    * @param array<int, array<string, mixed>> $configs
    */
@@ -271,6 +305,7 @@ final class ContainerTest extends TestCase
   {
     $container = new ContainerBuilder();
     $container->setParameter('kernel.secret', self::SECRET);
+    $container->setParameter('kernel.default_locale', self::DEFAULT_LOCALE);
     $container->setDefinition('event_dispatcher', new Definition(EventDispatcher::class));
     $container->setDefinition('austral.tools.debug', new Definition(Debug::class));
     new AustralHttpExtension()->load($configs, $container);

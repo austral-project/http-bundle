@@ -35,19 +35,20 @@ return [
 ```yaml
 # config/packages/austral_http.yaml
 austral_http:
-    protocol: https            # default: https
-    default_language: en       # default: en
+    default_language: en       # default: framework.default_locale
     languages: [fr, en]
     env:
-        current: prod          # default: prod
+        current: '%env(AUSTRAL_HTTP_ENV)%'    # default: prod; another value on every site that is not the production
         list: [prod]
     compression_gzip:
         default: true      # gzip / deflate compression of the responses
-        # admin: true      # read by admin-bundle for the administration requests
-        # website: true    # read by website-bundle for the website requests
+        # admin: true      # pages of the administration
+        # website: true    # pages of the website
 ```
 
-`compression_gzip.default` applies to every request. admin-bundle and website-bundle override it for their own requests with the `admin` and `website` keys, and fall back to `default` when the key is not set.
+The compression applies to the routes that have the `_austral_http_event` attribute: the administration, the website, and the ones of the application. The keys are the security contexts of the requests (`HttpRequest::setSecurityContext()`): `admin`, `website`, or a context of the application. A context without key takes `default`. A subscriber can still change it with `HttpRequest::setCompressionGzipEnabled()`. The responses have `Vary: Accept-Encoding`. Set `false` when the web server or a CDN already compresses.
+
+With `env.current: prod`, the default value, the `robots.txt` of seo-bundle lets the search engines index the site: give another value to every other site.
 
 The domains (multi-site) are managed by [austral/domain-bundle](https://github.com/austral-project/domain-bundle), which http-bundle does not depend on.
 

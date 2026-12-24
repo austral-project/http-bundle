@@ -105,6 +105,52 @@ final class HttpListenerTest extends TestCase
     yield 'disabled' => [false];
   }
 
+  /**
+   * Compression of the configuration, security context set by a subscriber and its choice (null: none), then the
+   * compression expected.
+   *
+   * @return iterable<string, array{array<string, bool|null>, string|null, bool|null, bool}>
+   */
+  public static function compressionsByContext(): iterable
+  {
+    yield 'context disabled' => [['default' => true, 'website' => false], 'website', null, false];
+    yield 'context enabled' => [['default' => false, 'website' => true], 'website', null, true];
+    yield 'context of a project' => [['default' => true, 'my-shop' => false], 'my-shop', null, false];
+    yield 'context without key' => [['default' => false, 'admin' => true], 'website', null, false];
+    yield 'context with a null key' => [['default' => true, 'website' => null], 'website', null, true];
+    yield 'no context' => [['default' => true, 'website' => false], null, null, true];
+    yield 'disabled by the subscriber' => [['default' => true, 'website' => true], 'website', false, false];
+    yield 'enabled by the subscriber' => [['default' => false, 'website' => false], 'website', true, true];
+  }
+
+  /**
+   * @param array<string, bool|null> $compression
+   * @param string|null              $context
+   * @param bool|null                $choice
+   * @param bool                     $enabled
+   *
+   * @return void
+   */
+  #[DataProvider('compressionsByContext')]
+  public function testTheCompressionOfTheSecurityContext(array $compression, ?string $context, ?bool $choice, bool $enabled): void
+  {
+    $listener = $this->createListener(['compression_gzip' => $compression]);
+    $this->dispatcher->addListener(HttpEventInterface::EVENT_AUSTRAL_HTTP_REQUEST_INITIALISE, function () use ($context, $choice): void {
+      if (null !== $context)
+      {
+        $this->httpRequest->setSecurityContext($context);
+      }
+      if (null !== $choice)
+      {
+        $this->httpRequest->setCompressionGzipEnabled($choice);
+      }
+    });
+
+    $listener->onRequestInitialise($this->createRequestEvent($this->createAustralRequest('gzip')));
+
+    self::assertSame($enabled, $this->httpRequest->getIsCompressionGzipEnabled());
+  }
+
   public function testInitialiseDispatchesTheHttpEventOfTheRoute(): void
   {
     $request = Request::create('/');
@@ -232,6 +278,119 @@ final class HttpListenerTest extends TestCase
     self::assertSame('<p>Austral</p>', $response->getContent());
   }
 
+  /**
+   * Accept-Encoding of the client, Vary of the response, then the Vary expected.
+   *
+   * @return iterable<string, array{string, list<string>, list<string>}>
+   */
+  public static function varyHeaders(): iterable
+  {
+    yield 'compressed' => ['gzip', [], ['Accept-Encoding']];
+    yield 'client without compression' => ['identity', [], ['Accept-Encoding']];
+    yield 'other values' => ['gzip', ['Cookie, Accept-Language'], ['Cookie', 'Accept-Language', 'Accept-Encoding']];
+    yield 'several headers' => ['gzip', ['Cookie', 'Origin'], ['Cookie', 'Origin', 'Accept-Encoding']];
+    yield 'already present, other case' => ['gzip', ['Cookie, accept-encoding'], ['Cookie', 'accept-encoding']];
+  }
+
+  /**
+   * A shared cache keeps one response by encoding, whatever the first client.
+   *
+   * @param string       $acceptEncoding
+   * @param list<string> $vary
+   * @param list<string> $expected
+   *
+   * @return void
+   */
+  #[DataProvider('varyHeaders')]
+  public function testTheResponseVariesWithTheEncoding(string $acceptEncoding, array $vary, array $expected): void
+  {
+    $response = new Response('<p>Austral</p>');
+    $response->setVary($vary);
+
+    $this->respond($response, $acceptEncoding);
+
+    self::assertSame($expected, $response->getVary());
+  }
+
+  /**
+   * "*" already varies with everything: it must stay.
+   *
+   * @return void
+   */
+  public function testTheVaryOfEverythingIsKept(): void
+  {
+    $response = new Response('<p>Austral</p>');
+    $response->setVary('*');
+
+    $this->respond($response);
+
+    self::assertContains('*', $response->getVary());
+  }
+
+  /**
+   * @return void
+   */
+  public function testTheResponseDoesNotVaryWhenTheCompressionIsDisabled(): void
+  {
+    $response = new Response('<p>Austral</p>');
+
+    $this->respond($response, compression: false);
+
+    self::assertFalse($response->hasVary());
+  }
+
+  /**
+   * @return void
+   */
+  public function testAResponseAlreadyEncodedIsNotCompressedAgain(): void
+  {
+    $response = new Response('encoded', 200, ['Content-Encoding' => 'br', 'Content-Length' => '7']);
+
+    $this->respond($response);
+
+    self::assertSame('br', $response->headers->get('Content-Encoding'));
+    self::assertSame('encoded', $response->getContent());
+    self::assertSame('7', $response->headers->get('Content-Length'));
+  }
+
+  /**
+   * @return iterable<string, array{string}>
+   */
+  public static function acceptedEncodings(): iterable
+  {
+    yield 'gzip' => ['gzip'];
+    yield 'deflate' => ['deflate'];
+    yield 'none' => ['identity'];
+  }
+
+  /**
+   * @param string $acceptEncoding
+   *
+   * @return void
+   */
+  #[DataProvider('acceptedEncodings')]
+  public function testTheLengthIsTheOneOfTheContentSent(string $acceptEncoding): void
+  {
+    $content = str_repeat('<p>Austral</p>', 20);
+    $response = new Response($content, 200, ['Content-Length' => (string) \strlen($content)]);
+
+    $this->respond($response, $acceptEncoding);
+
+    self::assertSame((string) \strlen((string) $response->getContent()), $response->headers->get('Content-Length'));
+  }
+
+  /**
+   * @return void
+   */
+  public function testTheLengthIsNotAdded(): void
+  {
+    $response = new Response('<p>Austral</p>');
+
+    $this->respond($response);
+
+    self::assertFalse($response->headers->has('Content-Length'));
+  }
+
   public function testRedirectResponseIsNotCompressed(): void
   {
     $listener = $this->createListener(['compression_gzip' => ['default' => true]]);
@@ -309,6 +468,24 @@ final class HttpListenerTest extends TestCase
     $listener->onResponse($this->createResponseEvent($request, $response));
 
     self::assertSame('<p>Austral</p>', gzdecode((string) $response->getContent()));
+  }
+
+  /**
+   * Sends a response through the listener, from the initialisation of the request.
+   *
+   * @param Response $response
+   * @param string   $acceptEncoding
+   * @param bool     $compression
+   *
+   * @return void
+   */
+  private function respond(Response $response, string $acceptEncoding = 'gzip', bool $compression = true): void
+  {
+    $listener = $this->createListener(['compression_gzip' => ['default' => $compression]]);
+    $request = $this->createAustralRequest($acceptEncoding);
+    $listener->onRequestInitialise($this->createRequestEvent($request));
+
+    $listener->onResponse($this->createResponseEvent($request, $response));
   }
 
   /**

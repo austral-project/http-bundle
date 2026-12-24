@@ -66,6 +66,25 @@ The XML namespace of the bundle configuration changes. In an XML configuration f
 +        default: true
 ```
 
+### Configuration `protocol` and `default_language`
+
+Remove `protocol` from `config/packages/austral_http.yaml`: it had no effect, and Symfony now refuses it ("Unrecognized
+option").
+
+Without `default_language`, the language of the pages without `_locale` is `framework.default_locale` instead of `en`. Set
+`default_language: en` to keep the English.
+
+### Environment of the site
+
+`env.current` is `prod` by default: with it, the `robots.txt` of seo-bundle lets the search engines index the site. Give
+another value to every site that is not the production, for example with an environment variable:
+
+```yaml
+austral_http:
+    env:
+        current: '%env(AUSTRAL_HTTP_ENV)%'
+```
+
 ### Domain management moved to `austral/domain-bundle`
 
 http-bundle no longer handles domains. Everything related to domains is in the new **austral/domain-bundle**, and http-bundle does not depend on it. A project that uses domains must install it:

@@ -40,6 +40,8 @@ class AustralHttpExtension extends Extension
 
     $defaultConfig = $configuration->getConfigDefault();
     $config = array_replace_recursive($defaultConfig, $config);
+    // null and an empty value are not a language
+    $config['default_language'] = $config['default_language'] ?: $defaultConfig['default_language'];
 
     // Read by SecurityHeaders and CspReportController only, through their own parameters, and left out of
     // austral_http. A "%" of a value (an encoded URL in a directive…) is escaped: the configuration is already

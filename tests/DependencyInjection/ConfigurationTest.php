@@ -79,6 +79,29 @@ final class ConfigurationTest extends TestCase
   }
 
   /**
+   * A context of a project can have a dash.
+   *
+   * @return void
+   */
+  public function testTheContextsOfTheCompressionAreKeptAsWritten(): void
+  {
+    $config = self::process(['compression_gzip' => ['default' => true, 'my-shop' => false]]);
+
+    self::assertSame(['default' => true, 'my-shop' => false], $config['compression_gzip'] ?? null);
+  }
+
+  /**
+   * @return void
+   */
+  public function testTheProtocolIsNoLongerAKey(): void
+  {
+    $this->expectException(InvalidConfigurationException::class);
+    $this->expectExceptionMessage('Unrecognized option "protocol" under "austral_http"');
+
+    self::process(['protocol' => 'https']);
+  }
+
+  /**
    * @return iterable<string, array{array<string, mixed>}>
    */
   public static function invalidConfigurations(): iterable

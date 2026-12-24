@@ -48,8 +48,8 @@ final class AustralHttpExtensionTest extends TestCase
     $config = $this->load([])->getParameter('austral_http');
 
     self::assertIsArray($config);
-    self::assertSame('https', $config['protocol']);
-    self::assertSame('en', $config['default_language']);
+    self::assertArrayNotHasKey('protocol', $config);
+    self::assertSame('%kernel.default_locale%', $config['default_language']);
     self::assertSame(['current' => 'prod', 'list' => ['prod']], $config['env']);
     self::assertSame(['default' => true], $config['compression_gzip']);
   }
@@ -66,7 +66,7 @@ final class AustralHttpExtensionTest extends TestCase
     self::assertSame('fr', $config['default_language']);
     self::assertSame(['fr', 'en'], $config['languages']);
     self::assertSame(['default' => false, 'admin' => true], $config['compression_gzip']);
-    self::assertSame('https', $config['protocol']);
+    self::assertSame(['current' => 'prod', 'list' => ['prod']], $config['env'], 'Not set by the application.');
   }
 
   public function testLoadSetsTheSecurityParametersByDefault(): void
@@ -120,7 +120,7 @@ final class AustralHttpExtensionTest extends TestCase
     self::assertArrayNotHasKey('content_security_policy', $config);
     self::assertArrayNotHasKey('security_headers', $config);
     self::assertArrayNotHasKey('content_security_policy_report', $config);
-    self::assertSame('https', $config['protocol'] ?? null);
+    self::assertSame(['default' => true], $config['compression_gzip'] ?? null);
   }
 
   /**
