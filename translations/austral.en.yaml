@@ -1,4 +1,8 @@
 maintenance:
   title:                                        Site under maintenance
-  text:                                         "The site is being updated. Please come back in a few moments."
+  text:                                         "The site is being updated and will be back very soon."
   banner:                                       "Site under maintenance: only the users connected to the admin see it."
+  badge:                                        Maintenance in progress
+  back_in:                                      "Back in about %duration%."
+  reload:                                       Try again
+  thanks:                                       Thank you for your patience.

@@ -132,6 +132,59 @@ that asks for JSON (`Accept: application/json`). The profiler and the assets (`/
 - `austral.http.maintenance` (`Maintenance`): `isEnabled($request)`, `isGlobal()`, `isExcepted($request)`,
   `isBypassed($request)`.
 
+#### Change the page of the maintenance
+
+The page shows a badge, the title, the text, the time before the return (from `retry_after`, hidden when it is `0`), a
+link that reloads the page and a thank-you line. It follows the light or dark mode of the browser and stops its
+animations with `prefers-reduced-motion`.
+
+**The texts**: override the keys `maintenance.*` of the domain `austral` in the translations of the project
+(`maintenance.badge`, `title`, `text`, `back_in` with `%duration%`, `reload`, `thanks`, and `banner` for the banner).
+
+```yaml
+# translations/austral.fr.yaml
+maintenance:
+    text: "Nous installons une nouvelle version du site, à tout de suite !"
+```
+
+**The colours, a logo, a part of the page**: create `templates/bundles/AustralHttpBundle/maintenance.html.twig`,
+extend the page of the bundle and change only its blocks. The colours are CSS variables of the block `theme`
+(`--maintenance-accent`, `--maintenance-text`, `--maintenance-muted`, `--maintenance-background`,
+`--maintenance-card`, `--maintenance-font`).
+
+```twig
+{# templates/bundles/AustralHttpBundle/maintenance.html.twig #}
+{% extends '@!AustralHttp/maintenance.html.twig' %}
+
+{% block theme %}
+  {{ parent() }}
+  :root { --maintenance-accent: #0f766e; }
+{% endblock %}
+
+{% block brand %}
+  <div class="brand"><img src="{{ asset('build/images/logo.svg') }}" alt="My site"></div>
+{% endblock %}
+```
+
+| Block | Content |
+|-------|---------|
+| `title` | text of `<title>` |
+| `theme` | CSS variables (light and dark) |
+| `style` | the rest of the CSS |
+| `head` | end of `<head>` (a stylesheet of the project, a favicon) |
+| `brand` | top of the card, empty by default (a logo) |
+| `illustration` | the gears |
+| `content` | badge, title, text, time before the return, link |
+| `footer` | thank-you line |
+
+The page has the variables `language` and `retry_after` (seconds). The CSS of the page is in a `<style>` with the nonce
+of the CSP: a `<style>` or `<script>` added in a block needs `nonce="{{ austral_csp_nonce() }}"`. The files of
+`/build/`, `/bundles/` and `/assets/` stay available during the maintenance, so the page can use the assets of the
+project.
+
+**The whole page**: write `templates/bundles/AustralHttpBundle/maintenance.html.twig` without `extends`, or give another
+template in `austral_http.maintenance.template` (`banner_template` for the banner).
+
 ## Documentation
 
 The full documentation is available at https://austral.dev.

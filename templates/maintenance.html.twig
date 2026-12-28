@@ -1,6 +1,13 @@
 {#
- # Page of the maintenance (MaintenanceListener, status 503). Override it in
- # templates/bundles/AustralHttpBundle/maintenance.html.twig.
+ # Page of the maintenance (MaintenanceListener, status 503).
+ #
+ # Change it in the project:
+ #   - the texts: the keys maintenance.* of the domain austral, in translations/austral.<language>.yaml;
+ #   - the colours, the logo, a part of the page: templates/bundles/AustralHttpBundle/maintenance.html.twig with
+ #     {% extends '@!AustralHttp/maintenance.html.twig' %} and the blocks to change (theme, brand, illustration,
+ #     content, footer, head);
+ #   - the whole page: the same file without extends, or another template in austral_http.maintenance.template.
+ #
  # Variables: language, retry_after (seconds, 0 when not given).
  #}
 {% trans_default_domain 'austral' %}
@@ -10,19 +17,127 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex">
-    <title>{{ 'maintenance.title'|trans({}, 'austral', language) }}</title>
+    <title>{% block title %}{{ 'maintenance.title'|trans({}, 'austral', language) }}{% endblock %}</title>
     <style nonce="{{ austral_csp_nonce() }}">
-      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, sans-serif; color: #1d1d1f; background: #f5f5f7; }
-      main { max-width: 32rem; padding: 2rem; text-align: center; }
-      h1 { font-size: 1.75rem; margin: 0 0 1rem; }
-      p { line-height: 1.5; margin: 0; }
-      @media (prefers-color-scheme: dark) { body { color: #f5f5f7; background: #1d1d1f; } }
+      {% block theme %}
+      :root {
+        --maintenance-accent: #4f46e5;
+        --maintenance-text: #1f2333;
+        --maintenance-muted: #5b6075;
+        --maintenance-background: #eef0f7;
+        --maintenance-card: #ffffff;
+        --maintenance-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --maintenance-accent: #a5b4fc;
+          --maintenance-text: #eceef6;
+          --maintenance-muted: #a3a8bd;
+          --maintenance-background: #12141c;
+          --maintenance-card: #1c1f2b;
+        }
+      }
+      {% endblock %}
+      {% block style %}
+      *, *::before, *::after { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: 1.5rem;
+        font-family: var(--maintenance-font);
+        color: var(--maintenance-text);
+        background:
+          radial-gradient(circle at 15% 10%, color-mix(in srgb, var(--maintenance-accent) 18%, transparent), transparent 45%),
+          radial-gradient(circle at 85% 90%, color-mix(in srgb, var(--maintenance-accent) 12%, transparent), transparent 40%),
+          var(--maintenance-background);
+      }
+      main {
+        width: 100%;
+        max-width: 34rem;
+        padding: 2.5rem 2rem;
+        text-align: center;
+        background: var(--maintenance-card);
+        border-radius: 1.25rem;
+        box-shadow: 0 1px 2px rgb(0 0 0 / .06), 0 12px 40px rgb(0 0 0 / .08);
+      }
+      .brand { margin-bottom: 1.5rem; }
+      .brand img { max-width: 10rem; max-height: 3rem; }
+      .illustration { display: block; width: 7rem; height: 7rem; margin: 0 auto 1.5rem; color: var(--maintenance-accent); }
+      .illustration .hole { fill: var(--maintenance-card); }
+      .illustration .gear-large { transform-origin: 44px 44px; animation: maintenance-turn 12s linear infinite; }
+      .illustration .gear-small { transform-origin: 84px 82px; animation: maintenance-turn 8s linear infinite reverse; }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: .5rem;
+        margin: 0 0 1rem;
+        padding: .25rem .75rem;
+        font-size: .8125rem;
+        font-weight: 600;
+        color: var(--maintenance-accent);
+        background: color-mix(in srgb, var(--maintenance-accent) 12%, transparent);
+        border-radius: 999px;
+      }
+      .badge::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; animation: maintenance-pulse 2s ease-in-out infinite; }
+      h1 { margin: 0 0 .75rem; font-size: clamp(1.5rem, 4vw, 2rem); line-height: 1.2; }
+      p { margin: 0; line-height: 1.6; color: var(--maintenance-muted); }
+      .back-in { margin-top: 1rem; font-weight: 600; color: var(--maintenance-text); }
+      .reload {
+        display: inline-block;
+        margin-top: 1.75rem;
+        padding: .75rem 1.5rem;
+        font-weight: 600;
+        color: var(--maintenance-card);
+        background: var(--maintenance-accent);
+        border-radius: .75rem;
+        text-decoration: none;
+      }
+      .reload:hover { filter: brightness(1.08); }
+      .reload:focus-visible { outline: 3px solid color-mix(in srgb, var(--maintenance-accent) 45%, transparent); outline-offset: 3px; }
+      footer { margin-top: 1.5rem; font-size: .875rem; color: var(--maintenance-muted); }
+      @keyframes maintenance-turn { to { transform: rotate(360deg); } }
+      @keyframes maintenance-pulse { 50% { opacity: .35; } }
+      @media (prefers-reduced-motion: reduce) {
+        .illustration .gear-large, .illustration .gear-small, .badge::before { animation: none; }
+      }
+      {% endblock %}
     </style>
+    {% block head %}{% endblock %}
   </head>
   <body>
     <main>
-      <h1>{{ 'maintenance.title'|trans({}, 'austral', language) }}</h1>
-      <p>{{ 'maintenance.text'|trans({}, 'austral', language) }}</p>
+      {% block brand %}{% endblock %}
+      {% block illustration %}
+        <svg class="illustration" viewBox="0 0 112 112" aria-hidden="true" focusable="false">
+          <g class="gear-large">
+            <circle cx="44" cy="44" r="30" fill="none" stroke="currentColor" stroke-width="9" stroke-dasharray="9.42 9.43"/>
+            <circle cx="44" cy="44" r="25" fill="currentColor"/>
+            <circle class="hole" cx="44" cy="44" r="9"/>
+          </g>
+          <g class="gear-small">
+            <circle cx="84" cy="82" r="17" fill="none" stroke="currentColor" stroke-width="7" stroke-dasharray="6.68 6.67"/>
+            <circle cx="84" cy="82" r="13" fill="currentColor"/>
+            <circle class="hole" cx="84" cy="82" r="5"/>
+          </g>
+        </svg>
+      {% endblock %}
+      {% block content %}
+        <p class="badge">{{ 'maintenance.badge'|trans({}, 'austral', language) }}</p>
+        <h1>{{ 'maintenance.title'|trans({}, 'austral', language) }}</h1>
+        <p>{{ 'maintenance.text'|trans({}, 'austral', language) }}</p>
+        {% if retry_after > 0 %}
+          {% set minutes = (retry_after / 60)|round(0, 'ceil') %}
+          {% set duration = minutes >= 60 ? ((minutes / 60)|round(0, 'ceil') ~ ' h') : (minutes ~ ' min') %}
+          <p class="back-in">{{ 'maintenance.back_in'|trans({'%duration%': duration}, 'austral', language) }}</p>
+        {% endif %}
+        <a class="reload" href="">{{ 'maintenance.reload'|trans({}, 'austral', language) }}</a>
+      {% endblock %}
+      {% block footer %}
+        <footer>{{ 'maintenance.thanks'|trans({}, 'austral', language) }}</footer>
+      {% endblock %}
     </main>
   </body>
 </html>

@@ -1,0 +1,10 @@
+{% extends '@!AustralHttp/maintenance.html.twig' %}
+
+{% block theme %}
+  {{ parent() }}
+  :root { --maintenance-accent: #0f766e; }
+{% endblock %}
+
+{% block brand %}
+  <div class="brand"><img src="/build/images/austral.svg" alt="Austral"></div>
+{% endblock %}

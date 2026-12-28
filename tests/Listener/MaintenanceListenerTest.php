@@ -63,6 +63,30 @@ final class MaintenanceListenerTest extends TestCase
     self::assertStringContainsString('<style nonce="'.$this->nonce()->placeholder().'">', (string) $response->getContent(), 'The nonce of the CSP is set by SecurityHeadersListener.');
   }
 
+  public function testThePageTellsWhenTheSiteIsBack(): void
+  {
+    $request = Request::create('/');
+    $request->setLocale('fr');
+
+    self::assertStringContainsString('Retour prévu dans environ 1 h.', $this->page($request, 3600));
+    self::assertStringContainsString('Retour prévu dans environ 15 min.', $this->page($request, 900));
+    self::assertStringNotContainsString('class="back-in"', $this->page($request, 0), 'Without Retry-After, no time is promised.');
+    self::assertStringContainsString('<a class="reload" href="">Réessayer</a>', $this->page($request, 3600), 'The link reloads the page.');
+  }
+
+  public function testTheProjectChangesAPartOfThePage(): void
+  {
+    $loader = new FilesystemLoader();
+    $loader->addPath(__DIR__.'/../Fixtures/templates/bundles/AustralHttpBundle', 'AustralHttp');
+    $loader->addPath(\dirname(__DIR__, 2).'/templates', 'AustralHttp');
+    $loader->addPath(\dirname(__DIR__, 2).'/templates', '!AustralHttp');
+    $content = $this->page(Request::create('/'), 3600, $loader);
+
+    self::assertStringContainsString('<img src="/build/images/austral.svg" alt="Austral">', $content, 'The block brand of the project.');
+    self::assertStringContainsString('--maintenance-accent: #0f766e;', $content, 'The colours of the project, after those of the bundle.');
+    self::assertStringContainsString('<h1>Site under maintenance</h1>', $content, 'The rest of the page of the bundle.');
+  }
+
   public function testTheApiGetsJson(): void
   {
     $request = Request::create('/api/v1/pages');
@@ -135,10 +159,21 @@ final class MaintenanceListenerTest extends TestCase
     return new CspNonce('test-secret');
   }
 
-  private function twig(): Environment
+  private function page(Request $request, int $retryAfter, ?FilesystemLoader $loader = null): string
   {
-    $loader = new FilesystemLoader();
-    $loader->addPath(\dirname(__DIR__, 2).'/templates', 'AustralHttp');
+    $event = new RequestEvent($this->createStub(HttpKernelInterface::class), $request, HttpKernelInterface::MAIN_REQUEST);
+    new MaintenanceListener(new Maintenance(true), $this->twig($loader), $retryAfter)->onRequest($event);
+
+    return (string) $event->getResponse()?->getContent();
+  }
+
+  private function twig(?FilesystemLoader $loader = null): Environment
+  {
+    if (null === $loader)
+    {
+      $loader = new FilesystemLoader();
+      $loader->addPath(\dirname(__DIR__, 2).'/templates', 'AustralHttp');
+    }
     $translator = new Translator('en');
     $translator->addLoader('yaml', new YamlFileLoader());
     foreach (['en', 'fr'] as $language)
