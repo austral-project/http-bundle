@@ -1,0 +1,8 @@
+{#
+ # Banner of the maintenance, added before </body> of the pages seen by a visitor let through (a user connected to the
+ # admin). Override it in templates/bundles/AustralHttpBundle/maintenance_banner.html.twig. Variable: language.
+ #}
+<div class="austral-maintenance-banner" role="status">{{ 'maintenance.banner'|trans({}, 'austral', language) }}</div>
+<style nonce="{{ austral_csp_nonce() }}">
+  .austral-maintenance-banner { position: fixed; inset: auto 0 0 0; z-index: 2147483647; padding: .5rem 1rem; font: 600 .875rem/1.4 system-ui, sans-serif; text-align: center; color: #fff; background: #b3261e; }
+</style>

@@ -77,3 +77,28 @@ services:
   austral.http.config:
     alias:      Austral\HttpBundle\Configuration\HttpConfiguration
     public:         true
+
+  # Maintenance of the site: the global switch, the switches and the bypasses of the bundles
+  Austral\HttpBundle\Maintenance\Maintenance:
+    arguments:
+      $enabled:           '%austral_http.maintenance.enabled%'
+      $except:            '%austral_http.maintenance.except%'
+      $switches:          !tagged_iterator austral_http.maintenance_switch
+      $bypasses:          !tagged_iterator austral_http.maintenance_bypass
+
+  austral.http.maintenance:
+    alias:          Austral\HttpBundle\Maintenance\Maintenance
+    public:         true
+
+  # 503 during the maintenance, after the domain of the request (priority 40) and before the routing (32)
+  Austral\HttpBundle\Listener\MaintenanceListener:
+    arguments:
+      $maintenance:       '@Austral\HttpBundle\Maintenance\Maintenance'
+      $twig:              '@twig'
+      $retryAfter:        '%austral_http.maintenance.retry_after%'
+      $template:          '%austral_http.maintenance.template%'
+      $bannerTemplate:    '%austral_http.maintenance.banner_template%'
+    tags:
+      - { name: kernel.event_listener, event: kernel.request, method: onRequest, priority: 35 }
+      - { name: kernel.event_listener, event: kernel.response, method: onResponse }
+

@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace Austral\HttpBundle\DependencyInjection;
 
+use Austral\HttpBundle\Maintenance\MaintenanceBypassInterface;
+use Austral\HttpBundle\Maintenance\MaintenanceSwitchInterface;
 use Psr\Log\LogLevel;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -28,6 +30,11 @@ use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
  */
 class AustralHttpExtension extends Extension
 {
+  /**
+   * Paths never in maintenance: the profiler, the error pages of the debug and the assets.
+   */
+  public const array MAINTENANCE_EXCEPT = ['^/_(profiler|wdt|error)(/|$)', '^/(build|bundles|assets)/'];
+
   /**
    * {@inheritdoc}
    *
@@ -51,6 +58,16 @@ class AustralHttpExtension extends Extension
     $container->setParameter('austral_http.security_headers', $parameterBag->escapeValue($config['security_headers'] ?? []));
     $container->setParameter('austral_http.content_security_policy_report.log_level', $config['content_security_policy_report']['log_level'] ?? LogLevel::WARNING);
     unset($config['content_security_policy'], $config['security_headers'], $config['content_security_policy_report']);
+    // The paths of the profiler and of the assets are never in maintenance
+    $maintenance = $config['maintenance'];
+    $container->setParameter('austral_http.maintenance.enabled', $maintenance['enabled']);
+    $container->setParameter('austral_http.maintenance.retry_after', $maintenance['retry_after']);
+    $container->setParameter('austral_http.maintenance.except', array_values(array_unique([...self::MAINTENANCE_EXCEPT, ...$maintenance['except']])));
+    $container->setParameter('austral_http.maintenance.template', $maintenance['template']);
+    $container->setParameter('austral_http.maintenance.banner_template', $maintenance['banner_template']);
+    unset($config['maintenance']);
+    $container->registerForAutoconfiguration(MaintenanceSwitchInterface::class)->addTag(MaintenanceSwitchInterface::TAG);
+    $container->registerForAutoconfiguration(MaintenanceBypassInterface::class)->addTag(MaintenanceBypassInterface::TAG);
 
     $container->setParameter('austral_http', $config);
 

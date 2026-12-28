@@ -1,0 +1,4 @@
+maintenance:
+  title:                                        Site en maintenance
+  text:                                         "Le site est en cours de mise à jour. Merci de revenir dans quelques instants."
+  banner:                                       "Site en maintenance : seuls les utilisateurs connectés à l'admin le voient."

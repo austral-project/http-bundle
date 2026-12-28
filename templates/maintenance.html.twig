@@ -1,0 +1,28 @@
+{#
+ # Page of the maintenance (MaintenanceListener, status 503). Override it in
+ # templates/bundles/AustralHttpBundle/maintenance.html.twig.
+ # Variables: language, retry_after (seconds, 0 when not given).
+ #}
+{% trans_default_domain 'austral' %}
+<!DOCTYPE html>
+<html lang="{{ language }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>{{ 'maintenance.title'|trans({}, 'austral', language) }}</title>
+    <style nonce="{{ austral_csp_nonce() }}">
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, sans-serif; color: #1d1d1f; background: #f5f5f7; }
+      main { max-width: 32rem; padding: 2rem; text-align: center; }
+      h1 { font-size: 1.75rem; margin: 0 0 1rem; }
+      p { line-height: 1.5; margin: 0; }
+      @media (prefers-color-scheme: dark) { body { color: #f5f5f7; background: #1d1d1f; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>{{ 'maintenance.title'|trans({}, 'austral', language) }}</h1>
+      <p>{{ 'maintenance.text'|trans({}, 'austral', language) }}</p>
+    </main>
+  </body>
+</html>

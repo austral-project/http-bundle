@@ -51,8 +51,56 @@ class Configuration implements ConfigurationInterface
     ->end();
 
     $this->addSecurityNodes($children);
+    $this->addMaintenanceNodes($children);
 
     return $treeBuilder;
+  }
+
+  /**
+   * addMaintenanceNodes
+   * The maintenance of the site (Maintenance, MaintenanceListener).
+   *
+   *   austral_http:
+   *     maintenance:
+   *       enabled: '%env(bool:default::AUSTRAL_MAINTENANCE)%'
+   *       retry_after: 3600
+   *       except: [ '^/healthcheck$' ]
+   *
+   * @param NodeBuilder $children Children of the root node
+   *
+   * @return void
+   */
+  private function addMaintenanceNodes(NodeBuilder $children): void
+  {
+    $maintenance = $children->arrayNode('maintenance')
+      ->addDefaultsIfNotSet()
+      ->children();
+    $maintenance->booleanNode('enabled')
+      ->info('Global switch: every site in maintenance (an environment variable for a deployment); it wins over the switches of the bundles (a domain...).')
+      ->defaultFalse()
+    ->end();
+    $maintenance->integerNode('retry_after')
+      ->info('Seconds of the header Retry-After of the answer of the maintenance; 0 for no header.')
+      ->min(0)
+      ->defaultValue(3600)
+    ->end();
+    $maintenance->arrayNode('except')
+      ->info('Regular expressions of the paths that are never in maintenance, added to those of the bundles (the admin...).')
+      ->scalarPrototype()
+        ->validate()
+          ->ifTrue(static fn (mixed $pattern): bool => !\is_string($pattern) || '' === $pattern)
+          ->thenInvalid('Expected a regular expression of a path, got %s.')
+        ->end()
+      ->end()
+    ->end();
+    $maintenance->scalarNode('template')
+      ->info('Twig template of the page of the maintenance.')
+      ->defaultValue('@AustralHttp/maintenance.html.twig')
+    ->end();
+    $maintenance->scalarNode('banner_template')
+      ->info('Twig template of the banner of the pages seen during the maintenance by a visitor let through.')
+      ->defaultValue('@AustralHttp/maintenance_banner.html.twig')
+    ->end();
   }
 
   /**

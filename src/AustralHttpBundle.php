@@ -19,7 +19,8 @@ use Symfony\Component\HttpKernel\Bundle\Bundle;
 /**
  * Austral Http Bundle.
  *
- * Its resources follow the structure recommended by Symfony, at the root of the package: config/.
+ * Its resources follow the structure recommended by Symfony, at the root of the package: config/, templates/ and
+ * translations/.
  *
  * @author Matthieu Beurel <matthieu@austral.dev>
  */
@@ -38,7 +39,7 @@ class AustralHttpBundle extends Bundle
    */
   public function getPath(): string
   {
-    // Modern structure: config/ is at the root of the bundle
+    // Modern structure: config/, templates/ and translations/ are at the root of the bundle
     return \dirname(__DIR__);
   }
 }

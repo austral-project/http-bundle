@@ -106,6 +106,32 @@ Sign an inline `<style>` or `<script>` with `austral_csp_nonce()`:
 
 The function writes a placeholder derived from `APP_SECRET` (required), replaced by the nonce of the request in the content of the main response, so a rendering kept in a cache still gets the nonce of each response. Use it in a buffered main response only (not in a streamed response, an e-mail or a PDF). In PHP, `CspNonce::get()` returns the nonce of the request.
 
+### Maintenance
+
+```yaml
+# config/packages/austral_http.yaml
+austral_http:
+    maintenance:
+        enabled: '%env(bool:default::AUSTRAL_MAINTENANCE)%'   # every site, for a deployment (false by default)
+        retry_after: 3600                                      # header Retry-After, 0 for none
+        except: [ '^/healthcheck$' ]                           # regular expressions of paths never in maintenance
+```
+
+During the maintenance, the main request of a path that is not excepted answers **503** before the routing, with
+`Retry-After`, `X-Robots-Tag: noindex` and no cache: the page `@AustralHttp/maintenance.html.twig` (override it in
+`templates/bundles/AustralHttpBundle/`), or `{"status": 503, "error": "maintenance", "retryAfter": 3600}` for a request
+that asks for JSON (`Accept: application/json`). The profiler and the assets (`/_profiler`, `/_wdt`, `/_error`,
+`/build/`, `/bundles/`, `/assets/`) are never in maintenance.
+
+- The global switch wins. The bundles add their own switches (`Maintenance\MaintenanceSwitchInterface`, tag
+  `austral_http.maintenance_switch`, automatic): with domain-bundle, a domain is put in maintenance from its form.
+- A visitor let through by a bypass (`Maintenance\MaintenanceBypassInterface`, tag `austral_http.maintenance_bypass`,
+  automatic) sees the site: with admin-bundle, a user connected to the admin. His responses are private and not stored
+  (`Cache-Control: private, no-store`), and a page gets the banner `@AustralHttp/maintenance_banner.html.twig` before
+  `</body>`.
+- `austral.http.maintenance` (`Maintenance`): `isEnabled($request)`, `isGlobal()`, `isExcepted($request)`,
+  `isBypassed($request)`.
+
 ## Documentation
 
 The full documentation is available at https://austral.dev.

@@ -17,7 +17,11 @@ use Austral\HttpBundle\Configuration\HttpConfiguration;
 use Austral\HttpBundle\Controller\CspReportController;
 use Austral\HttpBundle\DependencyInjection\AustralHttpExtension;
 use Austral\HttpBundle\Listener\HttpListener;
+use Austral\HttpBundle\Listener\MaintenanceListener;
 use Austral\HttpBundle\Listener\SecurityHeadersListener;
+use Austral\HttpBundle\Maintenance\Maintenance;
+use Austral\HttpBundle\Maintenance\MaintenanceBypassInterface;
+use Austral\HttpBundle\Maintenance\MaintenanceSwitchInterface;
 use Austral\HttpBundle\Services\CspNonce;
 use Austral\HttpBundle\Services\HttpRequest;
 use Austral\HttpBundle\Services\SecurityHeaders;
@@ -30,6 +34,8 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Twig\Environment;
+use Twig\Loader\ArrayLoader;
 
 /**
  * The services are defined explicitly: a missing or misnamed argument only shows up when the container
@@ -45,6 +51,7 @@ final class ContainerTest extends TestCase
   private const array PUBLIC_ALIASES = [
     'austral.http.config',
     'austral.http.csp_nonce',
+    'austral.http.maintenance',
   ];
 
   /**
@@ -70,6 +77,9 @@ final class ContainerTest extends TestCase
     yield 'austral.http.request' => ['austral.http.request', HttpRequest::class];
     yield 'austral.http.config' => ['austral.http.config', HttpConfiguration::class];
     yield 'austral.http.csp_nonce' => ['austral.http.csp_nonce', CspNonce::class];
+    yield Maintenance::class => [Maintenance::class, Maintenance::class];
+    yield MaintenanceListener::class => [MaintenanceListener::class, MaintenanceListener::class];
+    yield 'austral.http.maintenance' => ['austral.http.maintenance', Maintenance::class];
   }
 
   /**
@@ -99,7 +109,9 @@ final class ContainerTest extends TestCase
       HttpConfiguration::class,
       CspReportController::class,
       HttpListener::class,
+      MaintenanceListener::class,
       SecurityHeadersListener::class,
+      Maintenance::class,
       CspNonce::class,
       HttpRequest::class,
       SecurityHeaders::class,
@@ -208,6 +220,29 @@ final class ContainerTest extends TestCase
     }
   }
 
+  public function testTheMaintenanceListenerRunsAfterTheDomainAndBeforeTheRouting(): void
+  {
+    $definition = self::loadExtension()->getDefinition(MaintenanceListener::class);
+
+    self::assertSame([
+      ['event' => 'kernel.request', 'method' => 'onRequest', 'priority' => 35],
+      ['event' => 'kernel.response', 'method' => 'onResponse'],
+    ], $definition->getTag('kernel.event_listener'));
+  }
+
+  public function testTheMaintenanceReceivesItsConfiguration(): void
+  {
+    $container = self::loadExtension([['maintenance' => ['enabled' => true, 'retry_after' => 60, 'except' => ['^/healthcheck$']]]]);
+
+    self::assertTrue($container->getParameter('austral_http.maintenance.enabled'));
+    self::assertSame(60, $container->getParameter('austral_http.maintenance.retry_after'));
+    self::assertSame([...AustralHttpExtension::MAINTENANCE_EXCEPT, '^/healthcheck$'], $container->getParameter('austral_http.maintenance.except'), 'The paths of the profiler and of the assets first.');
+    self::assertFalse(self::loadExtension()->getParameter('austral_http.maintenance.enabled'), 'Off by default.');
+    self::assertArrayNotHasKey('maintenance', (array) self::loadExtension()->getParameter('austral_http'));
+    self::assertArrayHasKey(MaintenanceSwitchInterface::class, $container->getAutoconfiguredInstanceof());
+    self::assertArrayHasKey(MaintenanceBypassInterface::class, $container->getAutoconfiguredInstanceof());
+  }
+
   public function testTheCspExtensionIsATwigExtension(): void
   {
     self::assertTrue(self::loadExtension()->getDefinition(CspExtension::class)->hasTag('twig.extension'));
@@ -308,6 +343,7 @@ final class ContainerTest extends TestCase
     $container->setParameter('kernel.default_locale', self::DEFAULT_LOCALE);
     $container->setDefinition('event_dispatcher', new Definition(EventDispatcher::class));
     $container->setDefinition('austral.tools.debug', new Definition(Debug::class));
+    $container->setDefinition('twig', new Definition(Environment::class, [new Definition(ArrayLoader::class)]));
     new AustralHttpExtension()->load($configs, $container);
 
     return $container;
