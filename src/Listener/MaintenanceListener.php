@@ -35,6 +35,9 @@ use Twig\Environment;
  * When the whole site is closed (SiteClosure::isClosed()), every main request answers 503 first (kernel.request,
  * priority 64, before anything reads the database), without exception nor bypass: the admin, the API, the profiler...
  *
+ * The script of the page asks its own address with HEAD and HEADER_CHECK: 503 while the page is needed, else 204 before
+ * the routing, so no controller runs until the page is really loaded again.
+ *
  * @author Matthieu Beurel <matthieu@austral.dev>
  */
 final class MaintenanceListener
@@ -45,7 +48,13 @@ final class MaintenanceListener
   public const string ATTRIBUTE_BYPASSED = '_austral_maintenance_bypassed';
 
   /**
+   * Header of the HEAD request sent by the page of the maintenance to know if the site is back (value: check).
+   */
+  public const string HEADER_CHECK = 'X-Austral-Maintenance';
+
+  /**
    * Page of a closed site when the template cannot be rendered: static, without Twig nor translation.
+   * Without script (the CSP of the project can refuse it): the browser reloads it every 30 seconds.
    */
   private const string CLOSED_PAGE = <<<'HTML'
     <!DOCTYPE html>
@@ -54,11 +63,12 @@ final class MaintenanceListener
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="robots" content="noindex">
+        <meta http-equiv="refresh" content="30">
         <title>Site under maintenance</title>
       </head>
       <body>
         <h1>Site under maintenance</h1>
-        <p>The site is being updated and will be back very soon.</p>
+        <p>The site is being updated and will be back very soon. This page reloads by itself.</p>
       </body>
     </html>
     HTML;
@@ -115,7 +125,7 @@ final class MaintenanceListener
 
   /**
    * onRequest
-   * Listener of kernel.request.
+   * Listener of kernel.request: the page of the maintenance, or 204 when its script asks if the site is back.
    *
    * @param RequestEvent $event
    *
@@ -124,17 +134,30 @@ final class MaintenanceListener
   public function onRequest(RequestEvent $event): void
   {
     $request = $event->getRequest();
-    if (!$event->isMainRequest() || !$this->maintenance->isEnabled($request) || $this->maintenance->isExcepted($request))
+    if (!$event->isMainRequest())
     {
       return;
     }
-    if ($this->maintenance->isBypassed($request))
+    $inMaintenance = $this->maintenance->isEnabled($request) && !$this->maintenance->isExcepted($request);
+    if ($inMaintenance && !$this->maintenance->isBypassed($request))
     {
-      $request->attributes->set(self::ATTRIBUTE_BYPASSED, true);
+      $event->setResponse($this->response($request));
 
       return;
     }
-    $event->setResponse($this->response($request));
+    if ($this->isCheck($request))
+    {
+      $response = new Response(null, Response::HTTP_NO_CONTENT);
+      $response->setPrivate();
+      $response->headers->addCacheControlDirective('no-store');
+      $event->setResponse($response);
+
+      return;
+    }
+    if ($inMaintenance)
+    {
+      $request->attributes->set(self::ATTRIBUTE_BYPASSED, true);
+    }
   }
 
   /**
@@ -171,7 +194,8 @@ final class MaintenanceListener
 
   /**
    * response
-   * The answer of the maintenance: JSON when the request asks for it, else the page of the maintenance.
+   * The answer of the maintenance: nothing for the script of the page, JSON when the request asks for it, else the page
+   * of the maintenance.
    *
    * @param Request  $request
    * @param int|null $retryAfter Seconds, austral_http.maintenance.retry_after when null
@@ -181,7 +205,11 @@ final class MaintenanceListener
   public function response(Request $request, ?int $retryAfter = null): Response
   {
     $retryAfter ??= $this->retryAfter;
-    if ('json' === $request->getPreferredFormat(null) || 'json' === $request->getRequestFormat(null))
+    if ($this->isCheck($request))
+    {
+      $response = new Response();
+    }
+    elseif ('json' === $request->getPreferredFormat(null) || 'json' === $request->getRequestFormat(null))
     {
       $response = new JsonResponse(['status' => Response::HTTP_SERVICE_UNAVAILABLE, 'error' => 'maintenance', 'retryAfter' => $retryAfter > 0 ? $retryAfter : null]);
     }
@@ -191,6 +219,20 @@ final class MaintenanceListener
     }
 
     return $this->unavailable($response, $retryAfter);
+  }
+
+  /**
+   * isCheck
+   * The script of the page asks if the site is back. HEAD only: with GET, a cache that ignores no-store could keep the
+   * empty answer instead of the page.
+   *
+   * @param Request $request
+   *
+   * @return bool
+   */
+  private function isCheck(Request $request): bool
+  {
+    return $request->isMethod('HEAD') && 'check' === $request->headers->get(self::HEADER_CHECK);
   }
 
   /**

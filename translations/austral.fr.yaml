@@ -5,4 +5,5 @@ maintenance:
   badge:                                        Maintenance en cours
   back_in:                                      "Retour prévu dans environ %duration%."
   reload:                                       Réessayer
+  auto_reload:                                  "Cette page se recharge toute seule."
   thanks:                                       Merci de votre patience.

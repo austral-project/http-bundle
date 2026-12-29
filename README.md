@@ -135,11 +135,12 @@ that asks for JSON (`Accept: application/json`). The profiler and the assets (`/
 #### Change the page of the maintenance
 
 The page shows a badge, the title, the text, the time before the return (from `retry_after`, hidden when it is `0`), a
-link that reloads the page and a thank-you line. It follows the light or dark mode of the browser and stops its
-animations with `prefers-reduced-motion`.
+link that reloads the page, a text that says that the page reloads by itself, and a thank-you line. It follows the light
+or dark mode of the browser and stops its animations with `prefers-reduced-motion`.
 
 **The texts**: override the keys `maintenance.*` of the domain `austral` in the translations of the project
-(`maintenance.badge`, `title`, `text`, `back_in` with `%duration%`, `reload`, `thanks`, and `banner` for the banner).
+(`maintenance.badge`, `title`, `text`, `back_in` with `%duration%`, `reload`, `auto_reload`, `thanks`, and `banner` for the
+banner).
 
 ```yaml
 # translations/austral.fr.yaml
@@ -172,15 +173,36 @@ extend the page of the bundle and change only its blocks. The colours are CSS va
 | `theme` | CSS variables (light and dark) |
 | `style` | the rest of the CSS |
 | `head` | end of `<head>` (a stylesheet of the project, a favicon) |
+| `script` | the automatic reload |
 | `brand` | top of the card, empty by default (a logo) |
 | `illustration` | the gears |
-| `content` | badge, title, text, time before the return, link |
+| `content` | badge, title, text, time before the return, link, text of the automatic reload |
 | `footer` | thank-you line |
 
 The page has the variables `language` and `retry_after` (seconds). The CSS of the page is in a `<style>` with the nonce
 of the CSP: a `<style>` or `<script>` added in a block needs `nonce="{{ austral_csp_nonce() }}"`. The files of
 `/build/`, `/bundles/` and `/assets/` stay available during the maintenance, so the page can use the assets of the
 project.
+
+**The automatic reload**: the page asks its own address (`HEAD`) every 5 to 10 seconds, at random so that the visitors
+do not all come back at the same second, and reloads when the site is back.
+
+- The request has the header `X-Austral-Maintenance: check`. `MaintenanceListener` answers 503 while the page is needed,
+  else 204 before the routing: no controller runs, so a link that works only once is still valid when the page reloads.
+- It keeps waiting when there is no answer, or with an error (a container being replaced: 404 or 502 of the proxy). It
+  also reloads on any other 2xx or 3xx answer.
+- A hidden tab asks nothing, and checks as soon as it is visible again.
+- The page is always loaded again with `GET`: the answer to a form does not ask to send the form again, and the data of
+  the form is lost.
+- Without JavaScript, the page reloads every 30 seconds (`<meta http-equiv="refresh">`), without checking the answer
+  first: the visitor can get the error of the proxy.
+- **CSP**: the script has the nonce, and its request needs `connect-src 'self'`: the default policy of the bundle allows
+  it (`default-src 'self'`). A project that sets `connect-src` keeps `'self'` in it, otherwise the page never reloads.
+- **Cache**: the 204 is `private, no-store`, and only `HEAD` gets it. Behind a cache that changes `HEAD` into `GET`
+  (`HttpCache` of Symfony, some CDN), the page reloads too, but the controller runs for the check.
+
+To stop it, empty the block: `{% block script %}{% endblock %}`. The text `maintenance.auto_reload` is hidden too. A page
+written without `extends` does not have this script.
 
 **The whole page**: write `templates/bundles/AustralHttpBundle/maintenance.html.twig` without `extends`, or give another
 template in `austral_http.maintenance.template` (`banner_template` for the banner).
@@ -195,6 +217,10 @@ While the database is restored or migrated, close the whole site instead: every 
 php bin/console austral:http:close --retry-after=600   # seconds, optional (default: maintenance.retry_after)
 php bin/console austral:http:open
 ```
+
+The page of the visitors reloads by itself after `austral:http:open`, within about 10 seconds (see
+[the automatic reload](#change-the-page-of-the-maintenance)). The static page sent when the template fails reloads every
+30 seconds.
 
 The site does not open by itself when the duration is over. Closing a closed site replaces the duration. A command that
 cannot write or remove the file returns an error code, so a deployment stops there; when the migration fails, the site

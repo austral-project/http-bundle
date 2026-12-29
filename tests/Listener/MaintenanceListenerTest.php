@@ -109,6 +109,92 @@ final class MaintenanceListenerTest extends TestCase
     self::assertStringContainsString('<h1>Site under maintenance</h1>', $content, 'The rest of the page of the bundle.');
   }
 
+  /**
+   * The behaviour of the script is checked in a browser.
+   */
+  public function testThePageReloadsByItself(): void
+  {
+    $request = Request::create('/');
+    $content = $this->page($request, 3600);
+
+    self::assertSame(1, substr_count($content, '<script'));
+    self::assertStringContainsString('<script nonce="'.$this->nonce()->placeholder().'">', $content, 'The nonce of the CSP is set by SecurityHeadersListener.');
+    self::assertMatchesRegularExpression('{<noscript><meta http-equiv="refresh" content="\d+"></noscript>.*</head>}s', $content, 'Without JavaScript, in <head>: not valid in <body>.');
+    self::assertStringContainsString('"'.MaintenanceListener::HEADER_CHECK.'": "check"', $content, 'The header read by the listener.');
+    self::assertStringContainsString('This page reloads by itself.', $content);
+    self::assertStringNotContainsString('aria-live', $content, 'Nothing is announced again and again.');
+
+    $request->setLocale('fr');
+    self::assertStringContainsString('Cette page se recharge toute seule.', $this->page($request, 3600));
+  }
+
+  /**
+   * Before the routing, so no controller runs: a link that works only once is not used up by the script.
+   */
+  public function testTheScriptOfThePageIsToldThatTheSiteIsBack(): void
+  {
+    $bypass = $this->createStub(MaintenanceBypassInterface::class);
+    $bypass->method('bypasses')->willReturn(true);
+    foreach (['open' => new Maintenance(), 'excepted' => new Maintenance(true, ['^/about']), 'let through' => new Maintenance(true, [], [], [$bypass])] as $case => $maintenance)
+    {
+      $request = $this->check();
+      $response = $this->request($maintenance, $request)->getResponse();
+
+      self::assertInstanceOf(Response::class, $response, $case);
+      self::assertSame(204, $response->getStatusCode(), $case);
+      self::assertSame('', $response->getContent(), $case);
+      self::assertTrue($response->headers->hasCacheControlDirective('private'), $case);
+      self::assertTrue($response->headers->hasCacheControlDirective('no-store'), 'Never kept instead of the page.');
+      self::assertFalse($response->headers->has('Retry-After'), $case);
+      self::assertFalse($request->attributes->has(MaintenanceListener::ATTRIBUTE_BYPASSED), 'No banner.');
+    }
+  }
+
+  public function testTheScriptOfThePageWaitsDuringTheMaintenanceAndTheClosure(): void
+  {
+    $closure = $this->closure();
+    $closure->close(600);
+    $twig = new Environment(new ArrayLoader());
+    $maintenance = new RequestEvent($this->createStub(HttpKernelInterface::class), $this->check(), HttpKernelInterface::MAIN_REQUEST);
+    new MaintenanceListener(new Maintenance(true), $twig)->onRequest($maintenance);
+    $logger = new TestLogger();
+    $closed = $this->closedRequest($closure, $this->check(), twig: $twig, logger: $logger);
+
+    foreach ([$maintenance, $closed] as $event)
+    {
+      $response = $event->getResponse();
+      self::assertInstanceOf(Response::class, $response);
+      self::assertSame(503, $response->getStatusCode());
+      self::assertSame('', $response->getContent(), 'The template is not rendered.');
+      self::assertTrue($response->headers->hasCacheControlDirective('no-store'));
+    }
+    self::assertSame([], $logger->records);
+  }
+
+  /**
+   * With GET, a cache that ignores no-store could keep the empty answer instead of the page.
+   */
+  public function testOnlyTheRequestOfTheScriptIsAnswered(): void
+  {
+    self::assertNull($this->request(new Maintenance(), $this->check('GET'))->getResponse(), 'GET.');
+    self::assertNull($this->request(new Maintenance(), $this->check('POST'))->getResponse(), 'POST.');
+    self::assertNull($this->request(new Maintenance(), Request::create('/about', 'HEAD'))->getResponse(), 'Without the header.');
+    self::assertNull($this->request(new Maintenance(), $this->check(), main: false)->getResponse(), 'Sub-request.');
+  }
+
+  public function testTheProjectStopsTheAutomaticReload(): void
+  {
+    $loader = new FilesystemLoader();
+    $loader->addPath(__DIR__.'/../Fixtures/templates/without-script', 'AustralHttp');
+    $loader->addPath(\dirname(__DIR__, 2).'/templates', '!AustralHttp');
+    $content = $this->page(Request::create('/'), 3600, $loader);
+
+    self::assertStringNotContainsString('<script', $content);
+    self::assertStringNotContainsString('http-equiv="refresh"', $content);
+    self::assertStringNotContainsString('This page reloads by itself.', $content, 'The page does not promise it.');
+    self::assertStringContainsString('<a class="reload" href="">Try again</a>', $content, 'The link stays.');
+  }
+
   public function testTheApiGetsJson(): void
   {
     $request = Request::create('/api/v1/pages');
@@ -252,6 +338,8 @@ final class MaintenanceListenerTest extends TestCase
     self::assertSame('noindex', $response->headers->get('X-Robots-Tag'));
     self::assertTrue($response->headers->hasCacheControlDirective('no-store'));
     self::assertStringContainsString('<h1>Site under maintenance</h1>', (string) $response->getContent());
+    self::assertStringContainsString('<meta http-equiv="refresh" content="30">', (string) $response->getContent(), 'Reloads by itself, without script.');
+    self::assertStringNotContainsString('<script', (string) $response->getContent());
     self::assertStringNotContainsString('Connection refused', (string) $response->getContent());
     self::assertCount(1, $logger->records);
     self::assertSame('warning', $logger->records[0]['level'], 'log-bundle writes the errors in the database.');
@@ -275,6 +363,14 @@ final class MaintenanceListenerTest extends TestCase
 
     self::assertNull($excepted->getResponse());
     self::assertSame('3600', $page->getResponse()?->headers->get('Retry-After'));
+  }
+
+  private function check(string $method = 'HEAD'): Request
+  {
+    $request = Request::create('/about', $method);
+    $request->headers->set(MaintenanceListener::HEADER_CHECK, 'check');
+
+    return $request;
   }
 
   private function closure(): SiteClosure

@@ -5,7 +5,7 @@
  #   - the texts: the keys maintenance.* of the domain austral, in translations/austral.<language>.yaml;
  #   - the colours, the logo, a part of the page: templates/bundles/AustralHttpBundle/maintenance.html.twig with
  #     {% extends '@!AustralHttp/maintenance.html.twig' %} and the blocks to change (theme, brand, illustration,
- #     content, footer, head);
+ #     content, footer, head, script);
  #   - the whole page: the same file without extends, or another template in austral_http.maintenance.template.
  #
  # Variables: language, retry_after (seconds, 0 when not given).
@@ -97,6 +97,7 @@
       }
       .reload:hover { filter: brightness(1.08); }
       .reload:focus-visible { outline: 3px solid color-mix(in srgb, var(--maintenance-accent) 45%, transparent); outline-offset: 3px; }
+      .auto-reload { margin-top: .75rem; font-size: .875rem; }
       footer { margin-top: 1.5rem; font-size: .875rem; color: var(--maintenance-muted); }
       @keyframes maintenance-turn { to { transform: rotate(360deg); } }
       @keyframes maintenance-pulse { 50% { opacity: .35; } }
@@ -106,6 +107,63 @@
       {% endblock %}
     </style>
     {% block head %}{% endblock %}
+    {% block script %}
+      {# Reloads the page when the site is back. An empty block stops it, and hides the text maintenance.auto_reload.
+       #   - every 5 to 10 seconds, at random: the visitors do not all come back at the same second;
+       #   - nothing while the tab is hidden, a check as soon as it is visible again;
+       #   - with the header, MaintenanceListener answers 204 when the site is back, without running the controller;
+       #   - an error or no answer (the container is being replaced, a proxy answers 404 or 502): the page waits;
+       #   - a redirection is not followed: the site is back, and its target can be on another domain;
+       #   - location.replace() without the fragment is always a GET, even when the page is the answer to a form. #}
+      <script nonce="{{ austral_csp_nonce() }}">
+        (() => {
+          const url = location.href.split("#")[0];
+          let timer = null;
+          let checking = false;
+
+          const isBack = async () => {
+            try
+            {
+              const response = await fetch(url, {
+                method: "HEAD",
+                headers: { "X-Austral-Maintenance": "check" },
+                cache: "no-store",
+                redirect: "manual",
+                signal: AbortSignal.timeout?.(30000)
+              });
+              return response.ok || response.type === "opaqueredirect";
+            }
+            catch
+            {
+              return false;
+            }
+          };
+          const wait = () => {
+            clearTimeout(timer);
+            timer = setTimeout(check, 5000 + Math.random() * 5000);
+          };
+          const check = async () => {
+            if(document.hidden || checking)
+            {
+              return;
+            }
+            clearTimeout(timer);
+            checking = true;
+            if(await isBack())
+            {
+              location.replace(url);
+              return;
+            }
+            checking = false;
+            wait();
+          };
+
+          document.addEventListener("visibilitychange", check);
+          wait();
+        })();
+      </script>
+      <noscript><meta http-equiv="refresh" content="30"></noscript>
+    {% endblock %}
   </head>
   <body>
     <main>
@@ -134,6 +192,9 @@
           <p class="back-in">{{ 'maintenance.back_in'|trans({'%duration%': duration}, 'austral', language) }}</p>
         {% endif %}
         <a class="reload" href="">{{ 'maintenance.reload'|trans({}, 'austral', language) }}</a>
+        {% if block('script')|trim is not empty %}
+          <p class="auto-reload">{{ 'maintenance.auto_reload'|trans({}, 'austral', language) }}</p>
+        {% endif %}
       {% endblock %}
       {% block footer %}
         <footer>{{ 'maintenance.thanks'|trans({}, 'austral', language) }}</footer>
