@@ -2,6 +2,7 @@
   "symbol-whitelist": [],
   "php-core-extensions": [
     "Core",
+    "date",
     "hash",
     "json",
     "pcre",

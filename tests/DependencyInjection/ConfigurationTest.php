@@ -90,6 +90,15 @@ final class ConfigurationTest extends TestCase
     self::assertSame(['default' => true, 'my-shop' => false], $config['compression_gzip'] ?? null);
   }
 
+  public function testTheFileOfTheClosure(): void
+  {
+    $default = self::process([]);
+    $configured = self::process(['maintenance' => ['closed_file' => '/shared/closed.json']]);
+
+    self::assertSame('%kernel.project_dir%/var/austral-closed.json', $default['maintenance']['closed_file'] ?? null);
+    self::assertSame('/shared/closed.json', $configured['maintenance']['closed_file'] ?? null);
+  }
+
   /**
    * @return void
    */
@@ -129,6 +138,8 @@ final class ConfigurationTest extends TestCase
     yield 'header value with a null byte' => [['security_headers' => ['default' => ['X-Frame-Options' => "DENY\0"]]]];
     yield 'header value with a control character' => [['security_headers' => ['default' => ['X-Frame-Options' => "DENY\x1B"]]]];
     yield 'header value not a string' => [['security_headers' => ['default' => ['X-Frame-Options' => 42]]]];
+    yield 'empty file of the closure' => [['maintenance' => ['closed_file' => '']]];
+    yield 'null file of the closure' => [['maintenance' => ['closed_file' => null]]];
     yield 'unknown log level' => [['content_security_policy_report' => ['log_level' => 'loud']]];
   }
 

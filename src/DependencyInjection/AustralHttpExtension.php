@@ -16,10 +16,12 @@ namespace Austral\HttpBundle\DependencyInjection;
 use Austral\HttpBundle\Maintenance\MaintenanceBypassInterface;
 use Austral\HttpBundle\Maintenance\MaintenanceSwitchInterface;
 use Psr\Log\LogLevel;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
+use Symfony\Component\Filesystem\Path;
 
 /**
  * Austral Http Extension.
@@ -39,6 +41,7 @@ class AustralHttpExtension extends Extension
    * {@inheritdoc}
    *
    * @throws \Exception
+   * @throws InvalidConfigurationException When the file of the closure is not an absolute path
    */
   public function load(array $configs, ContainerBuilder $container): void
   {
@@ -65,6 +68,14 @@ class AustralHttpExtension extends Extension
     $container->setParameter('austral_http.maintenance.except', array_values(array_unique([...self::MAINTENANCE_EXCEPT, ...$maintenance['except']])));
     $container->setParameter('austral_http.maintenance.template', $maintenance['template']);
     $container->setParameter('austral_http.maintenance.banner_template', $maintenance['banner_template']);
+    // The value of a parameter or of an environment variable is not known yet: SiteClosure checks it when it is used
+    $closedFile = (string) $maintenance['closed_file'];
+    $container->resolveEnvPlaceholders($closedFile, null, $envs);
+    if (!$envs && !str_contains($closedFile, '%') && !Path::isAbsolute($closedFile))
+    {
+      throw new InvalidConfigurationException(\sprintf('austral_http.maintenance.closed_file must be an absolute path, got "%s".', $closedFile));
+    }
+    $container->setParameter('austral_http.maintenance.closed_file', $closedFile);
     unset($config['maintenance']);
     $container->registerForAutoconfiguration(MaintenanceSwitchInterface::class)->addTag(MaintenanceSwitchInterface::TAG);
     $container->registerForAutoconfiguration(MaintenanceBypassInterface::class)->addTag(MaintenanceBypassInterface::TAG);

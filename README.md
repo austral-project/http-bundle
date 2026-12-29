@@ -185,6 +185,63 @@ project.
 **The whole page**: write `templates/bundles/AustralHttpBundle/maintenance.html.twig` without `extends`, or give another
 template in `austral_http.maintenance.template` (`banner_template` for the banner).
 
+### Close the whole site
+
+The maintenance lets the admin, the excepted paths and the connected administrators through, and can read the database.
+While the database is restored or migrated, close the whole site instead: every request that reaches Symfony answers
+**503**, the admin, the API and the profiler included, before the bundle reads the database.
+
+```bash
+php bin/console austral:http:close --retry-after=600   # seconds, optional (default: maintenance.retry_after)
+php bin/console austral:http:open
+```
+
+The site does not open by itself when the duration is over. Closing a closed site replaces the duration. A command that
+cannot write or remove the file returns an error code, so a deployment stops there; when the migration fails, the site
+stays closed:
+
+```bash
+set -e
+php bin/console austral:http:close --retry-after=600
+# stop the workers and the cron here, wait for the end of the running requests
+php bin/console doctrine:migrations:migrate --no-interaction
+php bin/console austral:http:open
+# start the workers and the cron again
+```
+
+The site is closed as long as a file exists, whatever it contains. Its path is absolute; the target of a symbolic link is
+written and removed, the link stays:
+
+```yaml
+# config/packages/austral_http.yaml
+austral_http:
+    maintenance:
+        closed_file: '%kernel.project_dir%/var/austral-closed.json'   # default
+```
+
+- **Several containers, or a container replaced during the deployment**: put the file in a volume shared by all of them,
+  for example `closed_file: '/shared/austral-closed.json'`. Mount the **directory**, not the file: the file is replaced
+  and removed.
+- **Rights**: the user of the commands writes in the directory; the user of PHP must be able to read it, otherwise the
+  site is seen as open.
+- **Docker healthcheck**: a check that goes through Symfony gets 503 too, and the orchestrator can restart or remove the
+  container. Accept 503 in the check, or check something else than a page.
+- **Not stopped**: the console commands, the Messenger workers and the cron, and the requests already started.
+- **Not closed**: the files served by nginx, and the pages kept by an HTTP cache or a CDN in front of the site.
+- **API**: a request without `Accept: application/json` gets the HTML page (the format of the route is not known yet).
+- **Language**: the default language of the application (`framework.default_locale`), the language of the URL is not
+  known yet.
+- **Page**: the same as the maintenance, `retry_after` is the time left. The template of the project must not read the
+  database: when it fails, a warning is logged and a static page in English is sent, always with 503. A `fingers_crossed`
+  handler of Monolog with `action_level: error` (usual in production) does not write this warning.
+- **Twig**: an extension or a global variable of the project must not read the database in its constructor, otherwise the
+  answer is 500.
+- **Invalid request**: an invalid host or method gets 400, Symfony refuses it before the closure.
+- **`HttpCache` of Symfony with ESI**: clear this cache when you close the site, it can still serve its pages.
+
+In a service, use `austral.http.site_closure` (`Maintenance\SiteClosure`): `close(?int $retryAfter)`, `open()`,
+`isClosed()`, `getRetryAfter()`.
+
 ## Documentation
 
 The full documentation is available at https://austral.dev.

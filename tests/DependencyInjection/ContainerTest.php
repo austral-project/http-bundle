@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace Austral\HttpBundle\Tests\DependencyInjection;
 
+use Austral\HttpBundle\Command\CloseCommand;
+use Austral\HttpBundle\Command\OpenCommand;
 use Austral\HttpBundle\Configuration\HttpConfiguration;
 use Austral\HttpBundle\Controller\CspReportController;
 use Austral\HttpBundle\DependencyInjection\AustralHttpExtension;
@@ -22,6 +24,7 @@ use Austral\HttpBundle\Listener\SecurityHeadersListener;
 use Austral\HttpBundle\Maintenance\Maintenance;
 use Austral\HttpBundle\Maintenance\MaintenanceBypassInterface;
 use Austral\HttpBundle\Maintenance\MaintenanceSwitchInterface;
+use Austral\HttpBundle\Maintenance\SiteClosure;
 use Austral\HttpBundle\Services\CspNonce;
 use Austral\HttpBundle\Services\HttpRequest;
 use Austral\HttpBundle\Services\SecurityHeaders;
@@ -52,6 +55,7 @@ final class ContainerTest extends TestCase
     'austral.http.config',
     'austral.http.csp_nonce',
     'austral.http.maintenance',
+    'austral.http.site_closure',
   ];
 
   /**
@@ -80,6 +84,10 @@ final class ContainerTest extends TestCase
     yield Maintenance::class => [Maintenance::class, Maintenance::class];
     yield MaintenanceListener::class => [MaintenanceListener::class, MaintenanceListener::class];
     yield 'austral.http.maintenance' => ['austral.http.maintenance', Maintenance::class];
+    yield SiteClosure::class => [SiteClosure::class, SiteClosure::class];
+    yield CloseCommand::class => [CloseCommand::class, CloseCommand::class];
+    yield OpenCommand::class => [OpenCommand::class, OpenCommand::class];
+    yield 'austral.http.site_closure' => ['austral.http.site_closure', SiteClosure::class];
   }
 
   /**
@@ -106,12 +114,15 @@ final class ContainerTest extends TestCase
     sort($ids);
 
     self::assertSame([
+      CloseCommand::class,
+      OpenCommand::class,
       HttpConfiguration::class,
       CspReportController::class,
       HttpListener::class,
       MaintenanceListener::class,
       SecurityHeadersListener::class,
       Maintenance::class,
+      SiteClosure::class,
       CspNonce::class,
       HttpRequest::class,
       SecurityHeaders::class,
@@ -220,11 +231,12 @@ final class ContainerTest extends TestCase
     }
   }
 
-  public function testTheMaintenanceListenerRunsAfterTheDomainAndBeforeTheRouting(): void
+  public function testTheMaintenanceListenerRunsBeforeTheDomainForAClosedSiteThenBeforeTheRouting(): void
   {
     $definition = self::loadExtension()->getDefinition(MaintenanceListener::class);
 
     self::assertSame([
+      ['event' => 'kernel.request', 'method' => 'onRequestClosed', 'priority' => 64],
       ['event' => 'kernel.request', 'method' => 'onRequest', 'priority' => 35],
       ['event' => 'kernel.response', 'method' => 'onResponse'],
     ], $definition->getTag('kernel.event_listener'));
@@ -241,6 +253,39 @@ final class ContainerTest extends TestCase
     self::assertArrayNotHasKey('maintenance', (array) self::loadExtension()->getParameter('austral_http'));
     self::assertArrayHasKey(MaintenanceSwitchInterface::class, $container->getAutoconfiguredInstanceof());
     self::assertArrayHasKey(MaintenanceBypassInterface::class, $container->getAutoconfiguredInstanceof());
+  }
+
+  public function testTheClosureReceivesItsConfiguration(): void
+  {
+    $file = sys_get_temp_dir().'/austral-closure-'.bin2hex(random_bytes(8)).'.json';
+    $container = $this->compiledContainer(publicServices: true, configs: [['maintenance' => ['retry_after' => 120, 'closed_file' => $file]]]);
+    $closure = $container->get('austral.http.site_closure');
+    self::assertInstanceOf(SiteClosure::class, $closure);
+    self::assertFalse($closure->isClosed());
+
+    file_put_contents($file, '');
+    try
+    {
+      self::assertTrue($closure->isClosed());
+      self::assertSame(120, $closure->getRetryAfter());
+    }
+    finally
+    {
+      unlink($file);
+    }
+  }
+
+  public function testTheCommandsOfTheClosure(): void
+  {
+    $container = $this->compiledContainer(publicServices: true);
+
+    foreach ([CloseCommand::class => 'austral:http:close', OpenCommand::class => 'austral:http:open'] as $id => $name)
+    {
+      $command = $container->get($id);
+      self::assertInstanceOf($id, $command);
+      self::assertSame($name, $command->getName());
+      self::assertSame([['command' => $name]], $container->getDefinition($id)->getTag('console.command'));
+    }
   }
 
   public function testTheCspExtensionIsATwigExtension(): void
@@ -268,12 +313,14 @@ final class ContainerTest extends TestCase
   }
 
   /**
-   * The router and the logger are optional (@? in YAML: IGNORE_ON_INVALID_REFERENCE, null given to the constructor):
-   * without them, the reports add nothing and are not logged.
+   * The router, the clock and the logger are optional (@? in YAML: IGNORE_ON_INVALID_REFERENCE, null given to the constructor):
+   * without them, the reports add nothing and are not logged, and the closure uses the system clock.
    */
-  public function testTheRouterAndTheLoggerAreOptional(): void
+  public function testTheRouterTheClockAndTheLoggerAreOptional(): void
   {
     $container = self::loadExtension();
+    $closureClock = $container->getDefinition(SiteClosure::class)->getArgument('$clock');
+    $closureLogger = $container->getDefinition(MaintenanceListener::class)->getArgument('$logger');
     $router = $container->getDefinition(SecurityHeaders::class)->getArgument('$urlGenerator');
     $logger = $container->getDefinition(CspReportController::class)->getArgument('$logger');
 
@@ -283,6 +330,12 @@ final class ContainerTest extends TestCase
     self::assertInstanceOf(Reference::class, $logger);
     self::assertSame('logger', (string) $logger);
     self::assertSame(ContainerInterface::IGNORE_ON_INVALID_REFERENCE, $logger->getInvalidBehavior());
+    self::assertInstanceOf(Reference::class, $closureClock);
+    self::assertSame('clock', (string) $closureClock);
+    self::assertSame(ContainerInterface::IGNORE_ON_INVALID_REFERENCE, $closureClock->getInvalidBehavior());
+    self::assertInstanceOf(Reference::class, $closureLogger);
+    self::assertSame('logger', (string) $closureLogger);
+    self::assertSame(ContainerInterface::IGNORE_ON_INVALID_REFERENCE, $closureLogger->getInvalidBehavior());
   }
 
   /**
@@ -339,6 +392,7 @@ final class ContainerTest extends TestCase
   private static function loadExtension(array $configs = []): ContainerBuilder
   {
     $container = new ContainerBuilder();
+    $container->setParameter('kernel.project_dir', sys_get_temp_dir());
     $container->setParameter('kernel.secret', self::SECRET);
     $container->setParameter('kernel.default_locale', self::DEFAULT_LOCALE);
     $container->setDefinition('event_dispatcher', new Definition(EventDispatcher::class));

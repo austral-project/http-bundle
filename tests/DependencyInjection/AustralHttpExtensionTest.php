@@ -18,6 +18,9 @@ use Austral\HttpBundle\DependencyInjection\AustralHttpExtension;
 use Austral\HttpBundle\Listener\HttpListener;
 use Austral\HttpBundle\Services\HttpRequest;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\DependencyInjection\Compiler\MergeExtensionConfigurationPass;
+use Symfony\Component\DependencyInjection\Compiler\ValidateEnvPlaceholdersPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 final class AustralHttpExtensionTest extends TestCase
@@ -121,6 +124,40 @@ final class AustralHttpExtensionTest extends TestCase
     self::assertArrayNotHasKey('security_headers', $config);
     self::assertArrayNotHasKey('content_security_policy_report', $config);
     self::assertSame(['default' => true], $config['compression_gzip'] ?? null);
+  }
+
+  public function testLoadSetsTheFileOfTheClosure(): void
+  {
+    $default = $this->load([])->getParameter('austral_http.maintenance.closed_file');
+    $configured = $this->load([['maintenance' => ['closed_file' => '/shared/closed.json']]])->getParameter('austral_http.maintenance.closed_file');
+
+    self::assertSame('%kernel.project_dir%/var/austral-closed.json', $default);
+    self::assertSame('/shared/closed.json', $configured);
+  }
+
+  public function testTheFileOfTheClosureMustBeAbsolute(): void
+  {
+    $this->expectException(InvalidConfigurationException::class);
+    $this->expectExceptionMessage('austral_http.maintenance.closed_file must be an absolute path, got "var/closed.json".');
+
+    $this->load([['maintenance' => ['closed_file' => 'var/closed.json']]]);
+  }
+
+  /**
+   * Compiled as in an application: the environment variable is a placeholder when the extension is loaded.
+   */
+  public function testTheFileOfTheClosureCanBeAnEnvironmentVariable(): void
+  {
+    $container = new ContainerBuilder();
+    $container->setParameter('kernel.project_dir', '/app');
+    $container->setParameter('kernel.default_locale', 'en');
+    $container->registerExtension(new AustralHttpExtension());
+    $container->loadFromExtension('austral_http', ['maintenance' => ['closed_file' => '%env(AUSTRAL_CLOSED_FILE)%']]);
+    new MergeExtensionConfigurationPass()->process($container);
+    new ValidateEnvPlaceholdersPass()->process($container);
+
+    $file = $container->resolveEnvPlaceholders($container->getParameter('austral_http.maintenance.closed_file'));
+    self::assertSame('%env(AUSTRAL_CLOSED_FILE)%', $file);
   }
 
   /**

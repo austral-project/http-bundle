@@ -16,28 +16,50 @@ namespace Austral\HttpBundle\Tests\Listener;
 use Austral\HttpBundle\Listener\MaintenanceListener;
 use Austral\HttpBundle\Maintenance\Maintenance;
 use Austral\HttpBundle\Maintenance\MaintenanceBypassInterface;
+use Austral\HttpBundle\Maintenance\MaintenanceSwitchInterface;
+use Austral\HttpBundle\Maintenance\SiteClosure;
 use Austral\HttpBundle\Services\CspNonce;
+use Austral\HttpBundle\Tests\Fixtures\TestClock;
+use Austral\HttpBundle\Tests\Fixtures\TestLogger;
 use Austral\HttpBundle\Twig\CspExtension;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bridge\Twig\Extension\TranslationExtension;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
+use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\Translation\Loader\YamlFileLoader;
 use Symfony\Component\Translation\Translator;
 use Twig\Environment;
+use Twig\Loader\ArrayLoader;
 use Twig\Loader\FilesystemLoader;
+use Twig\TwigFunction;
 
 /**
  * During the maintenance, the visitors get the page of the maintenance (503), the API gets JSON, the visitors let
- * through see the site with a banner and without cache.
+ * through see the site with a banner and without cache. When the whole site is closed, everybody gets the 503.
  */
 #[CoversClass(MaintenanceListener::class)]
 final class MaintenanceListenerTest extends TestCase
 {
+  private string $directory;
+
+  protected function setUp(): void
+  {
+    $this->directory = sys_get_temp_dir().'/austral-closure-'.bin2hex(random_bytes(8));
+    new Filesystem()->mkdir($this->directory);
+  }
+
+  protected function tearDown(): void
+  {
+    new Filesystem()->remove($this->directory);
+  }
+
   public function testWithoutMaintenanceNothingChanges(): void
   {
     $event = $this->request(new Maintenance(false), Request::create('/'));
@@ -144,6 +166,133 @@ final class MaintenanceListenerTest extends TestCase
     $page = new Response('<html><body></body></html>');
     new MaintenanceListener(new Maintenance(true), $this->twig())->onResponse(new ResponseEvent($this->createStub(HttpKernelInterface::class), Request::create('/'), HttpKernelInterface::MAIN_REQUEST, $page));
     self::assertSame('<html><body></body></html>', $page->getContent(), 'A visitor who is not let through: nothing (his request got the page of the maintenance).');
+  }
+
+  /**
+   * The admin, the API, the profiler and the excepted paths too: neither a switch nor a bypass (they can read the
+   * database) is asked.
+   */
+  public function testAClosedSiteHasNoExceptionNorBypass(): void
+  {
+    $switch = $this->createMock(MaintenanceSwitchInterface::class);
+    $switch->expects(self::never())->method('isEnabled');
+    $bypass = $this->createMock(MaintenanceBypassInterface::class);
+    $bypass->expects(self::never())->method('bypasses');
+    $maintenance = new Maintenance(false, ['^/'], [$switch], [$bypass]);
+    $closure = $this->closure();
+    $closure->close(600);
+
+    foreach (['/', '/austral-admin/', '/api/v1/pages', '/_profiler', '/healthcheck'] as $path)
+    {
+      $response = $this->closedRequest($closure, Request::create($path), $maintenance)->getResponse();
+
+      self::assertInstanceOf(Response::class, $response, $path);
+      self::assertSame(503, $response->getStatusCode(), $path);
+      self::assertSame('600', $response->headers->get('Retry-After'), 'The duration of the closure.');
+      self::assertSame('noindex', $response->headers->get('X-Robots-Tag'));
+      self::assertTrue($response->headers->hasCacheControlDirective('no-store'));
+      self::assertStringContainsString('<h1>Site under maintenance</h1>', (string) $response->getContent());
+    }
+  }
+
+  /**
+   * domain-bundle reads the database at the priority 40.
+   */
+  public function testNothingRunsAfterTheAnswerOfAClosedSite(): void
+  {
+    $this->closure()->close();
+    $dispatcher = new EventDispatcher();
+    $dispatcher->addListener(KernelEvents::REQUEST, static fn () => self::fail('The database can be read.'), 40);
+    $dispatcher->addListener(KernelEvents::REQUEST, $this->closedListener($this->closure())->onRequestClosed(...), 64);
+    $event = new RequestEvent($this->createStub(HttpKernelInterface::class), Request::create('/'), HttpKernelInterface::MAIN_REQUEST);
+    $dispatcher->dispatch($event, KernelEvents::REQUEST);
+
+    self::assertSame(503, $event->getResponse()?->getStatusCode());
+  }
+
+  public function testTheApiOfAClosedSiteGetsJson(): void
+  {
+    $closure = $this->closure();
+    $closure->close(600);
+    $request = Request::create('/api/v1/pages');
+    $request->headers->set('Accept', 'application/json');
+    $response = $this->closedRequest($closure, $request)->getResponse();
+
+    self::assertInstanceOf(Response::class, $response);
+    self::assertSame(503, $response->getStatusCode());
+    self::assertSame('600', $response->headers->get('Retry-After'));
+    self::assertSame(['status' => 503, 'error' => 'maintenance', 'retryAfter' => 600], json_decode((string) $response->getContent(), true));
+  }
+
+  public function testTheSubRequestsAndAnOpenSiteAreNotClosed(): void
+  {
+    $closure = $this->closure();
+    self::assertNull($this->closedRequest($closure, Request::create('/'))->getResponse(), 'Open.');
+
+    $closure->close();
+    self::assertNull($this->closedRequest($closure, Request::create('/'), main: false)->getResponse(), 'Sub-request.');
+    self::assertNull($this->closedRequest(null, Request::create('/'))->getResponse(), 'Without closure.');
+  }
+
+  /**
+   * The template of the project can read the database: a static page, never an error 500.
+   */
+  public function testTheStaticPageWhenTheTemplateFails(): void
+  {
+    $closure = $this->closure();
+    $closure->close(600);
+    $twig = new Environment(new ArrayLoader(['@AustralHttp/maintenance.html.twig' => '{{ settings() }}']));
+    $twig->addFunction(new TwigFunction('settings', static fn () => throw new \RuntimeException('Connection refused')));
+    $logger = new TestLogger();
+    $response = $this->closedRequest($closure, Request::create('/'), twig: $twig, logger: $logger)->getResponse();
+
+    self::assertInstanceOf(Response::class, $response);
+    self::assertSame(503, $response->getStatusCode());
+    self::assertSame('600', $response->headers->get('Retry-After'));
+    self::assertSame('noindex', $response->headers->get('X-Robots-Tag'));
+    self::assertTrue($response->headers->hasCacheControlDirective('no-store'));
+    self::assertStringContainsString('<h1>Site under maintenance</h1>', (string) $response->getContent());
+    self::assertStringNotContainsString('Connection refused', (string) $response->getContent());
+    self::assertCount(1, $logger->records);
+    self::assertSame('warning', $logger->records[0]['level'], 'log-bundle writes the errors in the database.');
+    self::assertInstanceOf(\Throwable::class, $logger->records[0]['context']['exception'] ?? null);
+
+    self::assertSame(503, $this->closedRequest($closure, Request::create('/'), twig: $twig)->getResponse()?->getStatusCode(), 'Without logger.');
+  }
+
+  /**
+   * The closure has its own listener: the maintenance keeps its exceptions and its Retry-After.
+   */
+  public function testTheClosureDoesNotChangeTheMaintenance(): void
+  {
+    $closure = $this->closure();
+    $closure->close(600);
+    $listener = $this->closedListener($closure, new Maintenance(true, ['^/austral-admin']));
+    $excepted = new RequestEvent($this->createStub(HttpKernelInterface::class), Request::create('/austral-admin/'), HttpKernelInterface::MAIN_REQUEST);
+    $listener->onRequest($excepted);
+    $page = new RequestEvent($this->createStub(HttpKernelInterface::class), Request::create('/'), HttpKernelInterface::MAIN_REQUEST);
+    $listener->onRequest($page);
+
+    self::assertNull($excepted->getResponse());
+    self::assertSame('3600', $page->getResponse()?->headers->get('Retry-After'));
+  }
+
+  private function closure(): SiteClosure
+  {
+    return new SiteClosure($this->directory.'/closed.json', 3600, new TestClock());
+  }
+
+  private function closedListener(?SiteClosure $closure, Maintenance $maintenance = new Maintenance(), ?Environment $twig = null, ?TestLogger $logger = null): MaintenanceListener
+  {
+    return new MaintenanceListener($maintenance, $twig ?? $this->twig(), siteClosure: $closure, logger: $logger);
+  }
+
+  private function closedRequest(?SiteClosure $closure, Request $request, Maintenance $maintenance = new Maintenance(), bool $main = true, ?Environment $twig = null, ?TestLogger $logger = null): RequestEvent
+  {
+    $event = new RequestEvent($this->createStub(HttpKernelInterface::class), $request, $main ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::SUB_REQUEST);
+    $this->closedListener($closure, $maintenance, $twig, $logger)->onRequestClosed($event);
+
+    return $event;
   }
 
   private function request(Maintenance $maintenance, Request $request, int $retryAfter = 3600, bool $main = true): RequestEvent

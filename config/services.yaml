@@ -90,7 +90,31 @@ services:
     alias:          Austral\HttpBundle\Maintenance\Maintenance
     public:         true
 
-  # 503 during the maintenance, after the domain of the request (priority 40) and before the routing (32)
+  # Closure of the whole site, the admin included: a file, without database
+  Austral\HttpBundle\Maintenance\SiteClosure:
+    arguments:
+      $file:              '%austral_http.maintenance.closed_file%'
+      $retryAfter:        '%austral_http.maintenance.retry_after%'
+      $clock:             '@?clock'
+
+  austral.http.site_closure:
+    alias:          Austral\HttpBundle\Maintenance\SiteClosure
+    public:         true
+
+  Austral\HttpBundle\Command\CloseCommand:
+    arguments:
+      $siteClosure:       '@Austral\HttpBundle\Maintenance\SiteClosure'
+    tags:
+      - { name: console.command, command: 'austral:http:close' }
+
+  Austral\HttpBundle\Command\OpenCommand:
+    arguments:
+      $siteClosure:       '@Austral\HttpBundle\Maintenance\SiteClosure'
+    tags:
+      - { name: console.command, command: 'austral:http:open' }
+
+  # 503 when the site is closed, after the default locale (priority 100) and before the domain of the request (40), then
+  # 503 during the maintenance, after the domain of the request and before the routing (32)
   Austral\HttpBundle\Listener\MaintenanceListener:
     arguments:
       $maintenance:       '@Austral\HttpBundle\Maintenance\Maintenance'
@@ -98,7 +122,10 @@ services:
       $retryAfter:        '%austral_http.maintenance.retry_after%'
       $template:          '%austral_http.maintenance.template%'
       $bannerTemplate:    '%austral_http.maintenance.banner_template%'
+      $siteClosure:       '@Austral\HttpBundle\Maintenance\SiteClosure'
+      $logger:            '@?logger'
     tags:
+      - { name: kernel.event_listener, event: kernel.request, method: onRequestClosed, priority: 64 }
       - { name: kernel.event_listener, event: kernel.request, method: onRequest, priority: 35 }
       - { name: kernel.event_listener, event: kernel.response, method: onResponse }
 

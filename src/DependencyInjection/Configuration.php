@@ -58,13 +58,14 @@ class Configuration implements ConfigurationInterface
 
   /**
    * addMaintenanceNodes
-   * The maintenance of the site (Maintenance, MaintenanceListener).
+   * The maintenance of the site (Maintenance, MaintenanceListener) and its closure (SiteClosure).
    *
    *   austral_http:
    *     maintenance:
    *       enabled: '%env(bool:default::AUSTRAL_MAINTENANCE)%'
    *       retry_after: 3600
    *       except: [ '^/healthcheck$' ]
+   *       closed_file: '%kernel.project_dir%/var/austral-closed.json'
    *
    * @param NodeBuilder $children Children of the root node
    *
@@ -100,6 +101,11 @@ class Configuration implements ConfigurationInterface
     $maintenance->scalarNode('banner_template')
       ->info('Twig template of the banner of the pages seen during the maintenance by a visitor let through.')
       ->defaultValue('@AustralHttp/maintenance_banner.html.twig')
+    ->end();
+    $maintenance->scalarNode('closed_file')
+      ->info('Absolute path of the file that closes the whole site, the admin included, as long as it exists (austral:http:close, austral:http:open). When several containers serve the site, its directory must be on a volume that they share.')
+      ->cannotBeEmpty()
+      ->defaultValue('%kernel.project_dir%/var/austral-closed.json')
     ->end();
   }
 

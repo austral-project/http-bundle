@@ -14,6 +14,8 @@ declare(strict_types=1);
 namespace Austral\HttpBundle\Listener;
 
 use Austral\HttpBundle\Maintenance\Maintenance;
+use Austral\HttpBundle\Maintenance\SiteClosure;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -30,6 +32,9 @@ use Twig\Environment;
  * let through (Maintenance::isBypassed()) sees the site: his responses are private and not stored, and an HTML page
  * gets the banner of the maintenance before </body> (kernel.response, before the nonce of the CSP is set).
  *
+ * When the whole site is closed (SiteClosure::isClosed()), every main request answers 503 first (kernel.request,
+ * priority 64, before anything reads the database), without exception nor bypass: the admin, the API, the profiler...
+ *
  * @author Matthieu Beurel <matthieu@austral.dev>
  */
 final class MaintenanceListener
@@ -40,13 +45,34 @@ final class MaintenanceListener
   public const string ATTRIBUTE_BYPASSED = '_austral_maintenance_bypassed';
 
   /**
+   * Page of a closed site when the template cannot be rendered: static, without Twig nor translation.
+   */
+  private const string CLOSED_PAGE = <<<'HTML'
+    <!DOCTYPE html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="robots" content="noindex">
+        <title>Site under maintenance</title>
+      </head>
+      <body>
+        <h1>Site under maintenance</h1>
+        <p>The site is being updated and will be back very soon.</p>
+      </body>
+    </html>
+    HTML;
+
+  /**
    * MaintenanceListener constructor
    *
-   * @param Maintenance $maintenance
-   * @param Environment $twig
-   * @param int         $retryAfter     austral_http.maintenance.retry_after: seconds, 0 for no Retry-After
-   * @param string      $template       austral_http.maintenance.template
-   * @param string      $bannerTemplate austral_http.maintenance.banner_template
+   * @param Maintenance          $maintenance
+   * @param Environment          $twig
+   * @param int                  $retryAfter     austral_http.maintenance.retry_after: seconds, 0 for no Retry-After
+   * @param string               $template       austral_http.maintenance.template
+   * @param string               $bannerTemplate austral_http.maintenance.banner_template
+   * @param SiteClosure|null     $siteClosure    The closure of the whole site, never closed when null
+   * @param LoggerInterface|null $logger
    */
   public function __construct(
     private readonly Maintenance $maintenance,
@@ -54,7 +80,37 @@ final class MaintenanceListener
     private readonly int $retryAfter = 3600,
     private readonly string $template = '@AustralHttp/maintenance.html.twig',
     private readonly string $bannerTemplate = '@AustralHttp/maintenance_banner.html.twig',
+    private readonly ?SiteClosure $siteClosure = null,
+    private readonly ?LoggerInterface $logger = null,
   ) {
+  }
+
+  /**
+   * onRequestClosed
+   * Listener of kernel.request, before the domain of the request: the whole site is closed.
+   *
+   * @param RequestEvent $event
+   *
+   * @return void
+   */
+  public function onRequestClosed(RequestEvent $event): void
+  {
+    if (!$event->isMainRequest() || null === $this->siteClosure || !$this->siteClosure->isClosed())
+    {
+      return;
+    }
+    $retryAfter = $this->siteClosure->getRetryAfter();
+    try
+    {
+      $response = $this->response($event->getRequest(), $retryAfter);
+    }
+    catch (\Throwable $e)
+    {
+      // The template of the project can read the database. Not an error: log-bundle writes the errors in the database
+      $this->logger?->warning('The page of the closed site cannot be rendered.', ['exception' => $e]);
+      $response = $this->unavailable(new Response(self::CLOSED_PAGE), $retryAfter);
+    }
+    $event->setResponse($response);
   }
 
   /**
@@ -117,23 +173,41 @@ final class MaintenanceListener
    * response
    * The answer of the maintenance: JSON when the request asks for it, else the page of the maintenance.
    *
-   * @param Request $request
+   * @param Request  $request
+   * @param int|null $retryAfter Seconds, austral_http.maintenance.retry_after when null
    *
    * @return Response
    */
-  public function response(Request $request): Response
+  public function response(Request $request, ?int $retryAfter = null): Response
   {
+    $retryAfter ??= $this->retryAfter;
     if ('json' === $request->getPreferredFormat(null) || 'json' === $request->getRequestFormat(null))
     {
-      $response = new JsonResponse(['status' => Response::HTTP_SERVICE_UNAVAILABLE, 'error' => 'maintenance', 'retryAfter' => $this->retryAfter > 0 ? $this->retryAfter : null], Response::HTTP_SERVICE_UNAVAILABLE);
+      $response = new JsonResponse(['status' => Response::HTTP_SERVICE_UNAVAILABLE, 'error' => 'maintenance', 'retryAfter' => $retryAfter > 0 ? $retryAfter : null]);
     }
     else
     {
-      $response = new Response($this->twig->render($this->template, ['retry_after' => $this->retryAfter, 'language' => $request->getLocale()]), Response::HTTP_SERVICE_UNAVAILABLE);
+      $response = new Response($this->twig->render($this->template, ['retry_after' => $retryAfter, 'language' => $request->getLocale()]));
     }
-    if ($this->retryAfter > 0)
+
+    return $this->unavailable($response, $retryAfter);
+  }
+
+  /**
+   * unavailable
+   * The status and the headers of an answer of the maintenance.
+   *
+   * @param Response $response
+   * @param int      $retryAfter Seconds, 0 for no Retry-After
+   *
+   * @return Response
+   */
+  private function unavailable(Response $response, int $retryAfter): Response
+  {
+    $response->setStatusCode(Response::HTTP_SERVICE_UNAVAILABLE);
+    if ($retryAfter > 0)
     {
-      $response->headers->set('Retry-After', (string) $this->retryAfter);
+      $response->headers->set('Retry-After', (string) $retryAfter);
     }
     $response->headers->set('X-Robots-Tag', 'noindex');
     $response->setPrivate();
