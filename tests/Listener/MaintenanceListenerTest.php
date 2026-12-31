@@ -16,6 +16,7 @@ namespace Austral\HttpBundle\Tests\Listener;
 use Austral\HttpBundle\Listener\MaintenanceListener;
 use Austral\HttpBundle\Maintenance\Maintenance;
 use Austral\HttpBundle\Maintenance\MaintenanceBypassInterface;
+use Austral\HttpBundle\Maintenance\MaintenanceLanguageInterface;
 use Austral\HttpBundle\Maintenance\MaintenanceSwitchInterface;
 use Austral\HttpBundle\Maintenance\SiteClosure;
 use Austral\HttpBundle\Services\CspNonce;
@@ -23,6 +24,7 @@ use Austral\HttpBundle\Tests\Fixtures\TestClock;
 use Austral\HttpBundle\Tests\Fixtures\TestLogger;
 use Austral\HttpBundle\Twig\CspExtension;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bridge\Twig\Extension\TranslationExtension;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -346,6 +348,109 @@ final class MaintenanceListenerTest extends TestCase
     self::assertInstanceOf(\Throwable::class, $logger->records[0]['context']['exception'] ?? null);
 
     self::assertSame(503, $this->closedRequest($closure, Request::create('/'), twig: $twig)->getResponse()?->getStatusCode(), 'Without logger.');
+  }
+
+  /**
+   * The language of the page, among austral_http.languages: the address, the domain, the browser, then the default.
+   *
+   * @return iterable<string, array{string, string|null, string|null, string}>
+   */
+  public static function languages(): iterable
+  {
+    yield 'the address' => ['/en/about', 'fr', 'fr', 'en'];
+    yield 'the address, before the domain' => ['/fr/about', 'en', 'en-US', 'fr'];
+    yield 'the domain' => ['/about', 'en', 'fr', 'en'];
+    yield 'a language of the domain not on the site' => ['/about', 'de', 'en', 'en'];
+    yield 'the browser' => ['/about', null, 'de-DE, en-GB;q=0.8', 'en'];
+    yield 'the default' => ['/about', null, 'de', 'fr'];
+    yield 'no Accept-Language' => ['/about', null, null, 'fr'];
+    yield 'a segment that is not a language' => ['/entreprise', null, null, 'fr'];
+  }
+
+  #[DataProvider('languages')]
+  public function testTheLanguageOfThePage(string $path, ?string $domain, ?string $browser, string $expected): void
+  {
+    $request = Request::create($path);
+    $request->headers->remove('Accept-Language');
+    if (null !== $browser)
+    {
+      $request->headers->set('Accept-Language', $browser);
+    }
+    $event = new RequestEvent($this->createStub(HttpKernelInterface::class), $request, HttpKernelInterface::MAIN_REQUEST);
+    new MaintenanceListener(new Maintenance(true), $this->twig(), languages: ['fr', 'en'], defaultLanguage: 'fr', languageProviders: [$this->languageProvider($domain)])->onRequest($event);
+
+    $response = $event->getResponse();
+    self::assertInstanceOf(Response::class, $response);
+    self::assertStringContainsString("<html lang=\"{$expected}\">", (string) $response->getContent());
+    self::assertSame($expected, $response->headers->get('Content-Language'));
+  }
+
+  public function testTheLanguageWithoutTheLanguagesOfTheSite(): void
+  {
+    $request = Request::create('/en/about');
+    $request->setLocale('fr');
+    $event = new RequestEvent($this->createStub(HttpKernelInterface::class), $request, HttpKernelInterface::MAIN_REQUEST);
+    new MaintenanceListener(new Maintenance(true), $this->twig(), languageProviders: [$this->languageProvider('en')])->onRequest($event);
+
+    self::assertStringContainsString('<html lang="fr">', (string) $event->getResponse()?->getContent(), 'The language of the request.');
+  }
+
+  /**
+   * The domain is not asked when the site is closed, nor when it fails (the database can be the reason of the
+   * maintenance).
+   */
+  public function testTheDomainIsNotAskedForAClosedSiteNorWhenItFails(): void
+  {
+    $closure = $this->closure();
+    $closure->close(600);
+    $failing = new class implements MaintenanceLanguageInterface {
+      public function getLanguage(Request $request): ?string
+      {
+        throw new \RuntimeException('Connection refused');
+      }
+    };
+    $request = Request::create('/about');
+    $request->headers->remove('Accept-Language');
+    $event = new RequestEvent($this->createStub(HttpKernelInterface::class), $request, HttpKernelInterface::MAIN_REQUEST);
+    new MaintenanceListener(new Maintenance(), $this->twig(), siteClosure: $closure, languages: ['fr', 'en'], defaultLanguage: 'fr', languageProviders: [$this->languageProvider('en')])->onRequestClosed($event);
+    self::assertStringContainsString('<html lang="fr">', (string) $event->getResponse()?->getContent(), 'The language of the domain is not asked.');
+
+    $logger = new TestLogger();
+    $event = new RequestEvent($this->createStub(HttpKernelInterface::class), Request::create('/about'), HttpKernelInterface::MAIN_REQUEST);
+    new MaintenanceListener(new Maintenance(true), $this->twig(), logger: $logger, languages: ['fr', 'en'], defaultLanguage: 'en', languageProviders: [$failing, $this->languageProvider('fr')])->onRequest($event);
+    self::assertStringContainsString('<html lang="fr">', (string) $event->getResponse()?->getContent(), 'The next provider is asked.');
+    self::assertSame('info', $logger->records[0]['level'] ?? null);
+  }
+
+  /**
+   * The static page of a closed site, in French or in English.
+   */
+  public function testTheStaticPageInTheLanguageOfTheVisitor(): void
+  {
+    $closure = $this->closure();
+    $closure->close(600);
+    $twig = new Environment(new ArrayLoader(['@AustralHttp/maintenance.html.twig' => '{{ settings() }}']));
+    $twig->addFunction(new TwigFunction('settings', static fn () => throw new \RuntimeException('Connection refused')));
+    foreach (['/fr/about' => '<h1>Site en maintenance</h1>', '/en/about' => '<h1>Site under maintenance</h1>', '/de/about' => '<h1>Site under maintenance</h1>'] as $path => $title)
+    {
+      $event = new RequestEvent($this->createStub(HttpKernelInterface::class), Request::create($path), HttpKernelInterface::MAIN_REQUEST);
+      new MaintenanceListener(new Maintenance(), $twig, siteClosure: $closure, languages: ['fr', 'en', 'de'], defaultLanguage: 'fr')->onRequestClosed($event);
+      self::assertStringContainsString($title, (string) $event->getResponse()?->getContent(), $path);
+    }
+  }
+
+  private function languageProvider(?string $language): MaintenanceLanguageInterface
+  {
+    return new readonly class($language) implements MaintenanceLanguageInterface {
+      public function __construct(private ?string $language)
+      {
+      }
+
+      public function getLanguage(Request $request): ?string
+      {
+        return $this->language;
+      }
+    };
   }
 
   /**

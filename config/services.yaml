@@ -124,6 +124,9 @@ services:
       $bannerTemplate:    '%austral_http.maintenance.banner_template%'
       $siteClosure:       '@Austral\HttpBundle\Maintenance\SiteClosure'
       $logger:            '@?logger'
+      $languages:         '%austral_http.languages%'
+      $defaultLanguage:   '%austral_http.default_language%'
+      $languageProviders: !tagged_iterator austral_http.maintenance_language
     tags:
       - { name: kernel.event_listener, event: kernel.request, method: onRequestClosed, priority: 64 }
       - { name: kernel.event_listener, event: kernel.request, method: onRequest, priority: 35 }

@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Austral\HttpBundle\DependencyInjection;
 
 use Austral\HttpBundle\Maintenance\MaintenanceBypassInterface;
+use Austral\HttpBundle\Maintenance\MaintenanceLanguageInterface;
 use Austral\HttpBundle\Maintenance\MaintenanceSwitchInterface;
 use Psr\Log\LogLevel;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
@@ -79,6 +80,10 @@ class AustralHttpExtension extends Extension
     unset($config['maintenance']);
     $container->registerForAutoconfiguration(MaintenanceSwitchInterface::class)->addTag(MaintenanceSwitchInterface::TAG);
     $container->registerForAutoconfiguration(MaintenanceBypassInterface::class)->addTag(MaintenanceBypassInterface::TAG);
+    $container->registerForAutoconfiguration(MaintenanceLanguageInterface::class)->addTag(MaintenanceLanguageInterface::TAG);
+    // The language of the page of the maintenance
+    $container->setParameter('austral_http.languages', array_values($config['languages']));
+    $container->setParameter('austral_http.default_language', $config['default_language']);
 
     $container->setParameter('austral_http', $config);
 

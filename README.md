@@ -131,6 +131,12 @@ that asks for JSON (`Accept: application/json`). The profiler and the assets (`/
   `</body>`.
 - `austral.http.maintenance` (`Maintenance`): `isEnabled($request)`, `isGlobal()`, `isExcepted($request)`,
   `isBypassed($request)`.
+- The page is in a language of `austral_http.languages`, chosen in this order: the first segment of the address
+  (`/en/…`), the language given by the bundles (`Maintenance\MaintenanceLanguageInterface`, tag
+  `austral_http.maintenance_language`, automatic: with domain-bundle, the language of the domain), the languages of the
+  browser (`Accept-Language`), then `austral_http.default_language`. A closed site does not ask the bundles (the database
+  is not read). Without `austral_http.languages`, the page is in the language of the request. The response has
+  `Content-Language`.
 
 #### Change the page of the maintenance
 
